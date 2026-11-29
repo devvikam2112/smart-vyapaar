@@ -60,7 +60,11 @@ export async function POST(request: Request) {
     };
 
     const res = NextResponse.json({ ok: true, ...result });
-    res.cookies.set(SESSION_COOKIE_NAME, signSessionPayload(updatedSession), buildCookieOptions());
+    res.cookies.set(
+      SESSION_COOKIE_NAME,
+      signSessionPayload(updatedSession),
+      buildCookieOptions(undefined, request)
+    );
     return res;
   } catch (err) {
     const message = (err as Error).message;

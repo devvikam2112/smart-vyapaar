@@ -1,12 +1,18 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { requireApiSession } from '@/lib/auth/apiGuard';
+import { PIN_UNLOCK_COOKIE_NAME, verifyPinUnlockToken } from '@/lib/auth/session';
 import {
   addBulkInventoryItems,
   addInventoryItem,
   buildLiveNotifications,
   getMerchantWorkspace,
 } from '@/lib/db/repository';
-import { buildAnalyticsBreakdown, calculateDashboardMetrics } from '@/lib/triage/engine';
+import {
+  buildAnalyticsBreakdown,
+  calculateDashboardMetrics,
+  runDeterministicTriage,
+} from '@/lib/triage/engine';
 import {
   inventoryItemInputSchema,
   MAX_BULK_TEXT_CHARS,
@@ -25,13 +31,21 @@ export async function GET(request: Request) {
     email: session.email,
   });
 
+  const triage = runDeterministicTriage(workspace.items);
   const metrics = calculateDashboardMetrics(workspace.items);
   const analytics = buildAnalyticsBreakdown(workspace.items);
   const notifications = buildLiveNotifications(
     workspace.items,
     workspace.activities,
-    workspace.dismissedNotificationIds
+    workspace.dismissedNotificationIds,
+    triage
   );
+
+  const hasSecurityPin = Boolean(workspace.pinHash);
+  const cookieStore = await cookies();
+  const pinLocked = hasSecurityPin
+    ? !verifyPinUnlockToken(cookieStore.get(PIN_UNLOCK_COOKIE_NAME)?.value, session.id)
+    : false;
 
   return NextResponse.json({
     profile: workspace.profile,
@@ -41,6 +55,9 @@ export async function GET(request: Request) {
     analytics,
     activities: workspace.activities,
     notifications,
+    triage,
+    hasSecurityPin,
+    pinLocked,
   });
 }
 

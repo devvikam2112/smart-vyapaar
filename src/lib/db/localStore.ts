@@ -22,6 +22,7 @@ export interface TenantWorkspace {
   customBundles: CustomBundle[];
   activities: ActivityLog[];
   dismissedNotificationIds: string[];
+  pinHash?: string;
 }
 
 export interface LocalDatabaseSchema {
@@ -32,6 +33,12 @@ export interface LocalDatabaseSchema {
 const MAX_DEMO_TENANTS = 60;
 
 let writeLock: Promise<void> = Promise.resolve();
+let cachedSnapshot: {
+  filePath: string;
+  mtimeMs: number;
+  size: number;
+  db: LocalDatabaseSchema;
+} | null = null;
 
 function getDataFilePath(): string {
   return path.join(envConfig.dataDir, 'smartvyapaar-store.json');
@@ -50,15 +57,42 @@ export function withFileLock<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Reads the persisted JSON store from `envConfig.dataDir`.
+ * Clears cached store snapshot (for deterministic test isolation when swapping directories).
+ */
+export function clearLocalStoreCacheForTests(): void {
+  cachedSnapshot = null;
+}
+
+/**
+ * Reads the persisted JSON store with file mtime+size caching to eliminate redundant disk parses.
  */
 export async function readLocalDb(): Promise<LocalDatabaseSchema> {
   const filePath = getDataFilePath();
   try {
+    const stat = await fs.stat(filePath);
+    if (
+      cachedSnapshot &&
+      cachedSnapshot.filePath === filePath &&
+      cachedSnapshot.mtimeMs === stat.mtimeMs &&
+      cachedSnapshot.size === stat.size
+    ) {
+      return structuredClone(cachedSnapshot.db);
+    }
+
     const raw = await fs.readFile(filePath, 'utf8');
     const parsed = JSON.parse(raw) as LocalDatabaseSchema;
     if (parsed && typeof parsed.tenants === 'object') {
-      return { users: parsed.users ?? {}, tenants: parsed.tenants };
+      const normalized: LocalDatabaseSchema = {
+        users: parsed.users ?? {},
+        tenants: parsed.tenants,
+      };
+      cachedSnapshot = {
+        filePath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        db: structuredClone(normalized),
+      };
+      return normalized;
     }
   } catch {
     // First-run file creation or fresh test directory
@@ -67,13 +101,12 @@ export async function readLocalDb(): Promise<LocalDatabaseSchema> {
 }
 
 /**
- * Atomically writes compact JSON to disk and bounds demo sandboxes to prevent storage bloat.
+ * Atomically writes compact JSON to disk, evicts overflow demo sandboxes, and refreshes mtime cache.
  */
 export async function writeLocalDb(db: LocalDatabaseSchema): Promise<void> {
   const dataDir = envConfig.dataDir;
   const filePath = getDataFilePath();
 
-  // Evict oldest demo__ sandboxes if repeated demo launches grow large
   const demoKeys = Object.keys(db.tenants).filter((k) => k.startsWith('demo__'));
   if (demoKeys.length > MAX_DEMO_TENANTS) {
     demoKeys.sort((a, b) => {
@@ -94,6 +127,15 @@ export async function writeLocalDb(db: LocalDatabaseSchema): Promise<void> {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       await fs.rename(tempPath, filePath);
+      const stat = await fs.stat(filePath).catch(() => null);
+      if (stat) {
+        cachedSnapshot = {
+          filePath,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          db: structuredClone(db),
+        };
+      }
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
@@ -104,6 +146,7 @@ export async function writeLocalDb(db: LocalDatabaseSchema): Promise<void> {
       await fs.unlink(tempPath).catch(() => undefined);
       if (code === 'EPERM' || code === 'EBUSY') {
         await fs.writeFile(filePath, serialized, 'utf8');
+        cachedSnapshot = null;
         return;
       }
       throw err;

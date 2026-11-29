@@ -13,9 +13,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
+import { SecurityPinCard } from '@/components/settings/SecurityPinCard';
 import { Badge } from '@/components/ui/Badge';
 import { useWorkspace } from '@/components/ui/WorkspaceContext';
-import { UI_STRINGS } from '@/lib/i18n/labels';
 import type { BusinessCategory, MerchantProfile, SupportedLanguage } from '@/lib/types/domain';
 import type { TaxVerificationResult } from '@/lib/validation/taxId';
 
@@ -30,8 +30,7 @@ const BUSINESS_CATEGORIES: BusinessCategory[] = [
 ];
 
 function SettingsContentInner({ profile }: { profile: MerchantProfile | null }) {
-  const { user, capabilities, language, refreshWorkspace } = useWorkspace();
-  const strings = UI_STRINGS[language];
+  const { user, capabilities, strings, refreshWorkspace } = useWorkspace();
 
   const [businessName, setBusinessName] = useState(profile?.businessName || '');
   const [businessCategory, setBusinessCategory] = useState<BusinessCategory>(
@@ -447,9 +446,11 @@ function SettingsContentInner({ profile }: { profile: MerchantProfile | null }) 
                 </a>
               </div>
             ) : (
-              <p className="text-xs text-slate-500">{strings.csvExportSettingsHint}</p>
+              <p className="text-xs text-slate-600">{strings.csvExportSettingsHint}</p>
             )}
           </section>
+
+          <SecurityPinCard />
 
           <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-2.5">
             <div className="flex items-center justify-between">

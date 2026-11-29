@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildDeterministicPromo } from '@/lib/ai/gemini';
+import { clearLocalStoreCacheForTests, readLocalDb, writeLocalDb } from '@/lib/db/localStore';
 import { parseFlexibleDateInput } from '@/lib/format/indian';
+import { loadLocaleStrings } from '@/lib/i18n/labels';
 import {
   checkRateLimit,
   getClientIdentifier,
@@ -152,5 +154,30 @@ describe('Triage Boundaries, Overlap-Safe KPIs & 4-Tone Promos', () => {
       );
       expect(new Set(outputs).size).toBe(4);
     }
+  });
+});
+
+describe('Dynamic i18n Loading & mtime Local Store Cache', () => {
+  it('loads EN, HI, and MR translation dictionaries dynamically', async () => {
+    const [en, hi, mr] = await Promise.all([
+      loadLocaleStrings('en'),
+      loadLocaleStrings('hi'),
+      loadLocaleStrings('mr'),
+    ]);
+    expect(en.clearanceOpportunities).not.toBe(hi.clearanceOpportunities);
+    expect(hi.clearanceOpportunities).not.toBe(mr.clearanceOpportunities);
+    expect(mr.navPromos.length).toBeGreaterThan(0);
+  });
+
+  it('serves cloned snapshots from mtime cache without leaking mutations', async () => {
+    clearLocalStoreCacheForTests();
+    const initial = await readLocalDb();
+    await writeLocalDb(initial);
+
+    const first = await readLocalDb();
+    first.tenants['mutated-check'] = {} as never;
+
+    const second = await readLocalDb();
+    expect(second.tenants['mutated-check']).toBeUndefined();
   });
 });

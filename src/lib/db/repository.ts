@@ -2,10 +2,15 @@ import crypto from 'node:crypto';
 import { hashPassword, verifyPassword } from '@/lib/auth/password';
 import { isFirestoreConfigured } from '@/lib/config/env';
 import {
+  authenticateLocalMerchant,
+  getTenantStorageKey,
+  registerLocalMerchant,
+  type TenantMode,
+} from '@/lib/db/authRepository';
+import {
   blobReadJson,
   blobWriteJson,
   getTenantBlobPath,
-  getUserBlobPath,
   isVercelBlobConfigured,
 } from '@/lib/db/blobStore';
 import {
@@ -17,33 +22,27 @@ import {
 import { loadFromFirestore, saveToFirestore } from '@/lib/db/firestoreStore';
 import {
   readLocalDb,
-  type LocalUserAccount,
   type TenantWorkspace,
   withFileLock,
   writeLocalDb,
 } from '@/lib/db/localStore';
-import { formatIndianDate } from '@/lib/format/indian';
-import { runDeterministicTriage } from '@/lib/triage/engine';
+import { buildLiveNotifications } from '@/lib/db/notificationService';
 import type {
   ActivityLog,
-  BusinessCategory,
   CustomBundle,
   InventoryItem,
   MerchantProfile,
-  NotificationItem,
 } from '@/lib/types/domain';
 import { verifyGSTIN, verifyPAN } from '@/lib/validation/taxId';
 import type { ValidatedInventoryInput } from '@/lib/validation/inventory';
 
-export type TenantMode = 'google' | 'local' | 'demo';
-
-/**
- * Generates a strict tenant key so demo sandboxes, local accounts, and Google accounts stay isolated.
- */
-export function getTenantStorageKey(mode: TenantMode, userId: string): string {
-  const safeId = userId.replace(/[^a-zA-Z0-9_-]/g, '_');
-  return `${mode}__${safeId}`;
-}
+export {
+  authenticateLocalMerchant,
+  buildLiveNotifications,
+  getTenantStorageKey,
+  registerLocalMerchant,
+  type TenantMode,
+};
 
 function createInitialWorkspace(
   mode: TenantMode,
@@ -85,128 +84,6 @@ function createInitialWorkspace(
     ],
     dismissedNotificationIds: [],
   };
-}
-
-function buildRegisteredMerchantRecords(input: {
-  ownerName: string;
-  businessName: string;
-  businessCategory: BusinessCategory;
-  shopLocation: string;
-  email: string;
-  password: string;
-  taxIdType: 'gstin' | 'pan';
-  taxIdValue: string;
-}): { user: LocalUserAccount; profile: MerchantProfile; workspace: TenantWorkspace; tenantKey: string } {
-  const emailKey = input.email.trim().toLowerCase();
-  const taxCheck =
-    input.taxIdType === 'gstin' ? verifyGSTIN(input.taxIdValue) : verifyPAN(input.taxIdValue);
-  const userId = `loc-${crypto.randomUUID().slice(0, 12)}`;
-  const now = new Date().toISOString();
-
-  const user: LocalUserAccount = {
-    id: userId,
-    email: emailKey,
-    ownerName: input.ownerName,
-    passwordHash: hashPassword(input.password),
-    createdAt: now,
-  };
-
-  const tenantKey = getTenantStorageKey('local', userId);
-  const profile: MerchantProfile = {
-    id: tenantKey,
-    businessName: input.businessName,
-    businessCategory: input.businessCategory,
-    ownerName: input.ownerName,
-    shopLocation: input.shopLocation,
-    preferredLanguage: 'en',
-    currency: 'INR',
-    email: emailKey,
-    taxIdType: input.taxIdType,
-    gstin: input.taxIdType === 'gstin' ? taxCheck.normalized : undefined,
-    pan: input.taxIdType === 'pan' ? taxCheck.normalized : taxCheck.extractedPan,
-    taxIdVerified: taxCheck.valid,
-    taxIdDetails: taxCheck.message,
-    updatedAt: now,
-  };
-
-  const workspace: TenantWorkspace = {
-    profile,
-    items: [],
-    customBundles: [],
-    activities: [
-      {
-        id: `act-${crypto.randomUUID().slice(0, 8)}`,
-        action: 'profile_updated',
-        summary: `Registered store "${profile.businessName}" (${taxCheck.type.toUpperCase()} verified).`,
-        timestamp: now,
-      },
-    ],
-    dismissedNotificationIds: [],
-  };
-
-  return { user, profile, workspace, tenantKey };
-}
-
-/**
- * Registers a local merchant account with scrypt password hashing and verified GSTIN/PAN metadata.
- */
-export async function registerLocalMerchant(input: {
-  ownerName: string;
-  businessName: string;
-  businessCategory: BusinessCategory;
-  shopLocation: string;
-  email: string;
-  password: string;
-  taxIdType: 'gstin' | 'pan';
-  taxIdValue: string;
-}): Promise<{ user: LocalUserAccount; profile: MerchantProfile }> {
-  const emailKey = input.email.trim().toLowerCase();
-
-  if (isVercelBlobConfigured()) {
-    const existing = await blobReadJson<LocalUserAccount>(getUserBlobPath(emailKey));
-    if (existing) throw new Error('EMAIL_ALREADY_REGISTERED');
-    const { user, profile, workspace, tenantKey } = buildRegisteredMerchantRecords(input);
-    await Promise.all([
-      blobWriteJson(getUserBlobPath(emailKey), user),
-      blobWriteJson(getTenantBlobPath(tenantKey), workspace),
-    ]);
-    return { user, profile };
-  }
-
-  return withFileLock(async () => {
-    const db = await readLocalDb();
-    db.users = db.users ?? {};
-    const existing = Object.values(db.users).find((u) => u.email === emailKey);
-    if (existing) throw new Error('EMAIL_ALREADY_REGISTERED');
-
-    const { user, profile, workspace, tenantKey } = buildRegisteredMerchantRecords(input);
-    db.users[user.id] = user;
-    db.tenants[tenantKey] = workspace;
-    await writeLocalDb(db);
-    return { user, profile };
-  });
-}
-
-/**
- * Verifies local merchant email & password using timing-safe scrypt hash verification.
- */
-export async function authenticateLocalMerchant(
-  email: string,
-  password: string
-): Promise<LocalUserAccount | null> {
-  const emailKey = email.trim().toLowerCase();
-  if (isVercelBlobConfigured()) {
-    const user = await blobReadJson<LocalUserAccount>(getUserBlobPath(emailKey));
-    if (!user || !verifyPassword(password, user.passwordHash)) return null;
-    return user;
-  }
-
-  return withFileLock(async () => {
-    const db = await readLocalDb();
-    const user = Object.values(db.users ?? {}).find((u) => u.email === emailKey);
-    if (!user || !verifyPassword(password, user.passwordHash)) return null;
-    return user;
-  });
 }
 
 async function resolveOrCreateWorkspaceFromStore(
@@ -252,9 +129,6 @@ async function resolveOrCreateWorkspaceFromStore(
   });
 }
 
-/**
- * Executes an atomic read-modify-write mutation on a single tenant workspace under lock.
- */
 async function mutateTenantWorkspace<T>(
   mode: TenantMode,
   userId: string,
@@ -280,7 +154,8 @@ async function mutateTenantWorkspace<T>(
     let created = false;
     if (!workspace) {
       if (mode === 'google' && isFirestoreConfigured()) {
-        workspace = (await loadFromFirestore(tenantKey)) ?? createInitialWorkspace(mode, tenantKey);
+        workspace =
+          (await loadFromFirestore(tenantKey)) ?? createInitialWorkspace(mode, tenantKey);
       } else {
         workspace = createInitialWorkspace(mode, tenantKey);
       }
@@ -425,9 +300,6 @@ export async function addBulkInventoryItems(
   });
 }
 
-/**
- * Loads curated sample retail stock into an authenticated merchant's store for 1-click evaluation.
- */
 export async function seedSampleStoreForMerchant(
   mode: TenantMode,
   userId: string
@@ -498,43 +370,44 @@ export async function adjustInventoryStock(
     mode,
     userId,
     (workspace) => {
-    const index = workspace.items.findIndex((i) => i.id === itemId);
-    if (index === -1) {
-      return { result: { error: 'Inventory item not found.', status: 404 }, changed: false };
-    }
+      const index = workspace.items.findIndex((i) => i.id === itemId);
+      if (index === -1) {
+        return { result: { error: 'Inventory item not found.', status: 404 }, changed: false };
+      }
 
-    const existing = workspace.items[index];
-    if (action === 'sell' && amount > existing.quantity) {
-      return {
-        result: {
-          error: `Cannot sell ${amount} unit(s) — only ${existing.quantity} unit(s) currently on shelf.`,
-          status: 400,
-        },
-        changed: false,
+      const existing = workspace.items[index];
+      if (action === 'sell' && amount > existing.quantity) {
+        return {
+          result: {
+            error: `Cannot sell ${amount} unit(s) — only ${existing.quantity} unit(s) currently on shelf.`,
+            status: 400,
+          },
+          changed: false,
+        };
+      }
+
+      const nextQuantity =
+        action === 'sell' ? existing.quantity - amount : existing.quantity + amount;
+      const now = new Date().toISOString();
+      const updated: InventoryItem = {
+        ...existing,
+        quantity: nextQuantity,
+        updatedAt: now,
       };
+
+      workspace.items[index] = updated;
+      const hitLowStock = action === 'sell' && nextQuantity <= existing.minThreshold;
+      appendActivity(
+        workspace,
+        'updated',
+        action === 'sell'
+          ? `Sold ${amount} unit(s) of "${updated.name}" (${nextQuantity} left${hitLowStock ? ' • Low Stock triggered' : ''}).`
+          : `Restocked +${amount} unit(s) of "${updated.name}" (${nextQuantity} in stock).`,
+        now
+      );
+      return { result: { item: updated }, changed: true };
     }
-
-    const nextQuantity =
-      action === 'sell' ? existing.quantity - amount : existing.quantity + amount;
-    const now = new Date().toISOString();
-    const updated: InventoryItem = {
-      ...existing,
-      quantity: nextQuantity,
-      updatedAt: now,
-    };
-
-    workspace.items[index] = updated;
-    const hitLowStock = action === 'sell' && nextQuantity <= existing.minThreshold;
-    appendActivity(
-      workspace,
-      'updated',
-      action === 'sell'
-        ? `Sold ${amount} unit(s) of "${updated.name}" (${nextQuantity} left${hitLowStock ? ' • Low Stock triggered' : ''}).`
-        : `Restocked +${amount} unit(s) of "${updated.name}" (${nextQuantity} in stock).`,
-      now
-    );
-    return { result: { item: updated }, changed: true };
-  });
+  );
 }
 
 export async function deleteInventoryItem(
@@ -616,6 +489,7 @@ export async function resetDemoWorkspace(userId: string): Promise<TenantWorkspac
     workspace.customBundles = fresh.customBundles;
     workspace.activities = fresh.activities;
     workspace.dismissedNotificationIds = [];
+    workspace.pinHash = undefined;
     return { result: fresh, changed: true };
   });
 }
@@ -647,76 +521,35 @@ export async function dismissNotification(
 }
 
 /**
- * Derives actionable in-app notifications from live triage state and recent store activity.
+ * Sets or clears an scrypt-hashed 4–6 digit Counter Security PIN on the active merchant workspace.
  */
-export function buildLiveNotifications(
-  items: InventoryItem[],
-  activities: ActivityLog[],
-  dismissedIds: string[] = []
-): NotificationItem[] {
-  const triage = runDeterministicTriage(items);
-  const alerts: NotificationItem[] = [];
-  const dismissed = new Set(dismissedIds);
+export async function updateWorkspaceSecurityPin(
+  mode: TenantMode,
+  userId: string,
+  pin: string | null
+): Promise<boolean> {
+  return mutateTenantWorkspace(mode, userId, (workspace) => {
+    workspace.pinHash = pin ? hashPassword(pin) : undefined;
+    appendActivity(
+      workspace,
+      'profile_updated',
+      pin ? 'Enabled Staff Counter Security PIN protection.' : 'Disabled Staff Counter Security PIN.'
+    );
+    return { result: Boolean(workspace.pinHash), changed: true };
+  });
+}
 
-  for (const c of triage.urgentClearance) {
-    const id = `notif-clr-${c.itemId}`;
-    alerts.push({
-      id,
-      title:
-        c.daysUntilExpiry !== null && c.daysUntilExpiry <= 7
-          ? `Expiry Alert: ${c.itemName}`
-          : `Overstock Alert: ${c.itemName}`,
-      message: `${c.reasons[0]} Suggested ${c.suggestedDiscountPercent}% promo.`,
-      severity: c.priority === 'critical' ? 'critical' : 'warning',
-      category: c.daysUntilExpiry !== null && c.daysUntilExpiry <= 14 ? 'expiry' : 'overstock',
-      read: dismissed.has(id),
-      createdAt: triage.generatedAt,
-      actionHref: `/promos?itemId=${encodeURIComponent(c.itemId)}`,
-    });
+/**
+ * Verifies a 4–6 digit Counter Security PIN using timing-safe scrypt comparison.
+ */
+export async function verifyWorkspaceSecurityPin(
+  mode: TenantMode,
+  userId: string,
+  pin: string
+): Promise<{ hasPin: boolean; valid: boolean }> {
+  const ws = await getMerchantWorkspace(mode, userId);
+  if (!ws.pinHash) {
+    return { hasPin: false, valid: true };
   }
-
-  for (const r of triage.restockAlerts) {
-    const id = `notif-rst-${r.itemId}`;
-    alerts.push({
-      id,
-      title: `Restock Needed: ${r.itemName}`,
-      message: `${r.explanation} Order ~${r.recommendedReorderQty} units.`,
-      severity: r.priority === 'critical' ? 'critical' : 'warning',
-      category: 'stock',
-      read: dismissed.has(id),
-      createdAt: triage.generatedAt,
-      actionHref: '/intelligence',
-    });
-  }
-
-  if (triage.smartBundling.length > 0) {
-    const id = 'notif-bundle-ready';
-    alerts.push({
-      id,
-      title: `${triage.smartBundling.length} Smart Bundle Offer(s) Ready`,
-      message: `Boost counter sales with "${triage.smartBundling[0].title}".`,
-      severity: 'info',
-      category: 'promo',
-      read: dismissed.has(id),
-      createdAt: triage.generatedAt,
-      actionHref: '/promos',
-    });
-  }
-
-  const latestAct = activities[0];
-  if (latestAct) {
-    const id = `notif-act-${latestAct.id}`;
-    alerts.push({
-      id,
-      title: 'Latest Store Activity',
-      message: `${latestAct.summary} (${formatIndianDate(latestAct.timestamp.slice(0, 10))})`,
-      severity: 'success',
-      category: 'activity',
-      read: dismissed.has(id),
-      createdAt: latestAct.timestamp,
-      actionHref: '/inventory',
-    });
-  }
-
-  return alerts;
+  return { hasPin: true, valid: verifyPassword(pin, ws.pinHash) };
 }

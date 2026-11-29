@@ -24,7 +24,7 @@ Independent Indian retailers—kirana stores, medical pharmacies, bakeries, bout
 | **1. Strict Inventory Input & Validation** | Add stock via structured modal form, bulk CSV/TSV/pipe paste (capped at 150 rows / 50 KB), GST/PAN verified merchant onboarding, 1-click **Counter Sale (`−1`, `−5`, `−N`) & Restock (`+5`)**, formula-safe CSV export, or Gemini Vision bill scanning. Rejects negative/NaN values, empty names, impossible calendar dates (`29/02/2026`, `31/04/2026`), oversized payloads (`413`), XSS/HTML tags, and prompt-injection delimiters (`<user_input>`). | [`validation/inventory.ts`](src/lib/validation/inventory.ts), [`security/sanitize.ts`](src/lib/security/sanitize.ts), [`api/inventory/`](src/app/api/inventory/route.ts) |
 | **2. Deterministic + AI Stock Triage (3 Exact Buckets)** | Pure mathematical triage classifies inventory into **(1) Urgent Clearance** (expired, 0–14 day expiry windows, overstock, slow-moving rate), **(2) Restock Alerts** (at or below safety floor with target reorder qty & INR estimate), and **(3) Smart Bundling** (pairing excess/near-expiry items with fast movers + **Own Bundle** custom builder). Server-side Gemini AI enriches recommendations via strict Zod schemas and <8.5s `AbortController` timeouts. | [`triage/engine.ts`](src/lib/triage/engine.ts), [`ai/gemini.ts`](src/lib/ai/gemini.ts), [`ai/client.ts`](src/lib/ai/client.ts) |
 | **3. Hyperlocal Promo & Counter Poster Studio** | Generates editable **WhatsApp Broadcasts**, **Product Ad Copy**, **Clearance Alerts**, **Bundle Promos**, **Short Captions**, and downloadable/printable **Counter Signboard PNGs** (Dukaan / Festive / Minimal themes) across **4 tones** (`friendly`, `urgent`, `festive`, `formal`) and **3 languages** (`English`, `हिन्दी`, `मराठी`), with one-click **Copy**, WhatsApp share links, and **Google Maps Store Directions**. | [`ai/fallback.ts`](src/lib/ai/fallback.ts), [`CounterPosterPreview.tsx`](src/components/promos/CounterPosterPreview.tsx), [`api/promos/`](src/app/api/promos/route.ts) |
-| **4. Graceful AI Fallback, Security & Accessibility** | Whenever `GEMINI_API_KEY` is absent, times out, or returns invalid JSON, deterministic retail rules & localized promo templates take over seamlessly with clear badges and zero crashes. All AI calls execute strictly server-side with rate limiting, `HttpOnly` AES-256-GCM + HMAC-SHA256 sessions, CSP/HSTS headers, `scrypt` password hashing, and WCAG 2.1 AA compliance (`#main-content`, focus traps, >=4.5:1 contrast, `prefers-reduced-motion`, 360px responsive shell). | [`auth/session.ts`](src/lib/auth/session.ts), [`security/rateLimit.ts`](src/lib/security/rateLimit.ts), [`next.config.ts`](next.config.ts), [`useFocusTrap.ts`](src/components/ui/useFocusTrap.ts) |
+| **4. Graceful AI Fallback, Security & Accessibility** | Whenever `GEMINI_API_KEY` is absent, times out, or returns invalid JSON, deterministic retail rules & localized promo templates take over seamlessly with clear badges and zero crashes. All AI calls execute strictly server-side with rate limiting, `HttpOnly` AES-256-GCM + HMAC-SHA256 sessions, **Counter Security PIN Lock** (`scrypt` 4–6 digit PIN + 15-min signed unlock cookie + `/api/auth/pin` brute-force lock), CSP/HSTS headers, and WCAG 2.1 AA compliance (`#main-content`, focus traps, >=4.5:1 contrast, `prefers-reduced-motion`, 360px responsive shell). | [`auth/session.ts`](src/lib/auth/session.ts), [`api/auth/pin`](src/app/api/auth/pin/route.ts), [`PinLockOverlay.tsx`](src/components/layout/PinLockOverlay.tsx), [`next.config.ts`](next.config.ts) |
 
 ---
 
@@ -33,20 +33,21 @@ Independent Indian retailers—kirana stores, medical pharmacies, bakeries, bout
 ```
 Next.js 16 (App Router, React 19, TypeScript, Tailwind CSS)
 │
-├── src/app/                   # Pages & Route Handlers
-│   ├── page.tsx               # Public landing page + 1-click Explore Demo
+├── src/app/                   # SSR Landing + Modular App Routes & REST API
+│   ├── page.tsx               # SSR public landing + compact client HeroDemoControls island
 │   ├── dashboard/, inventory/, intelligence/, promos/, analytics/, settings/
 │   └── api/                   # Server-only REST endpoints (rate-limited & Zod-validated)
-│       ├── auth/              # Demo sandbox, Local scrypt login/signup, Google OAuth 2.0
-│       ├── inventory/         # CRUD, Counter Sale PATCH, Bulk Import, Sample Seed, Vision Scan, CSV Export
+│       ├── auth/              # Demo sandbox, Local scrypt login/signup, Counter PIN lock, Google OAuth
+│       ├── inventory/         # Unified GET (items + triage + PIN), Counter PATCH, Bulk, Sample Seed, Scan, CSV
 │       ├── intelligence/      # Deterministic + Gemini 3-bucket triage
 │       ├── promos/, bundles/  # Multilingual Promo Studio & Custom Bundle CRUD
 │       ├── chat/              # Multi-turn Vyapaar AI Advisor
 │       └── sheets/, verify/   # Google Sheets export + GSTIN Mod-36 / PAN validation
 │
 ├── src/lib/
-│   ├── ai/                    # client.ts (AbortController + cache), prompts.ts, fallback.ts, gemini.ts, chat.ts
-│   ├── db/                    # repository.ts facade + localStore.ts, blobStore.ts, firestoreStore.ts, demoSeed.ts
+│   ├── ai/                    # client.ts (AbortController + cache), prompts.ts, fallback.ts, gemini.ts, chat.ts, chatLocal.ts
+│   ├── db/                    # repository.ts + authRepository.ts, notificationService.ts, localStore.ts (mtime cache), blobStore.ts, firestoreStore.ts
+│   ├── i18n/                  # Lazy loadLocaleStrings() splitting en.ts / hi.ts / mr.ts chunks
 │   ├── security/              # sanitize.ts (XSS/CSV/prompt-injection) & rateLimit.ts (LRU/TTL rightmost IP)
 │   ├── triage/                # Deterministic math engine (expiry, restock, overstock, bundles, analytics)
 │   └── validation/            # Zod v4 schemas, CSV parser/exporter, GSTIN/PAN verification
@@ -101,14 +102,15 @@ npm audit --omit=dev   # Zero production vulnerabilities
 
 ### Observed Test & Coverage Results
 
-- **Test Suite:** **11 test files, 46/46 tests passing** (`vitest run --coverage`)
-  - **Unit Tests:** Indian date/currency parsing including leap-year edge cases (`29/02/2024` vs `29/02/2026`), negative/absurd bounds & bulk row caps, XSS/CSV/prompt-injection sanitization, scrypt auth & GSTIN/PAN verification, 3-bucket triage & overlap-safe KPIs, all 4 promo tones across EN/HI/MR, rate limiter eviction & rightmost IP extraction, and WCAG 2.1 AA contrast + focus-trap checks.
-  - **Integration Tests:** End-to-end API route lifecycle, isolated demo/local tenants, mocked `@google/genai` success + malformed JSON recovery + Vision scan fallback, bundles CRUD, merchant preferences, CSV export, `413` oversized payload protection, and `429` burst rate limiting.
+- **Test Suite:** **11 test files, 49/49 tests passing** (`vitest run --coverage`)
+  - **Unit Tests:** Indian date/currency parsing including leap-year edge cases (`29/02/2024` vs `29/02/2026`), negative/absurd bounds & bulk row caps, XSS/CSV/prompt-injection sanitization, scrypt auth & GSTIN/PAN verification, 3-bucket triage & overlap-safe KPIs, all 4 promo tones across EN/HI/MR, dynamic `loadLocaleStrings()` lazy locale loading, `mtimeMs` snapshot cache isolation, rate limiter eviction & rightmost IP extraction, and full-repo WCAG 2.1 AA contrast + focus-trap checks (`InventoryFormModal`, `CounterSaleModal`, `PinLockOverlay`).
+  - **Integration Tests:** End-to-end API route lifecycle, unified `GET /api/inventory` triage delivery, full Counter Security PIN lifecycle (`set` / `lock` / invalid `401` / unlock / `remove` / brute-force `429`), isolated demo/local tenants, mocked `@google/genai` success + malformed JSON recovery + Vision scan fallback, bundles CRUD, merchant preferences, CSV export, `413` oversized payload protection, and `429` burst rate limiting.
 - **V8 Coverage Highlights (`src/lib` & `src/app/api`):**
   - `src/lib/triage/engine.ts`: **96.59% lines** (`100%` functions)
-  - `src/lib/format/indian.ts`: **100% lines**
-  - `src/lib/security/sanitize.ts`: **100% lines**
-  - `src/lib/ai/fallback.ts` & `prompts.ts`: **100% lines**
-  - `src/lib/ai/gemini.ts`: **92.15% lines**
+  - `src/lib/format/indian.ts`: **100% lines** (`100%` functions)
+  - `src/lib/security/sanitize.ts`: **100% lines** (`100%` functions)
+  - `src/lib/ai/fallback.ts`, `prompts.ts` & `db/notificationService.ts`: **100% lines** (`100%` functions)
+  - `src/lib/ai/gemini.ts`: **92.15% lines** (`92.85%` functions)
+  - `src/app/api/auth/pin/route.ts`: **88.46% lines** (`100%` functions)
   - `src/lib/validation/inventory.ts` & `taxId.ts`: **89.32%** / **93.02% lines**
-  - Overall tracked API + core engine coverage: **73.34% lines** (**80.39% functions**, **71.13% statements**)
+  - Overall tracked API + core engine coverage: **74.29% lines** (**80.69% functions**, **71.97% statements**)

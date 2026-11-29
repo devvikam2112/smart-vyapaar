@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Check, Copy, MessageSquareText, Send, Sparkles, X } from 'lucide-react';
 import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import { Badge } from '@/components/ui/Badge';
-import { UI_STRINGS } from '@/lib/i18n/labels';
 import type { SupportedLanguage } from '@/lib/types/domain';
 
 interface Message {
@@ -85,8 +84,7 @@ function FormattedAssistantText({ content }: { content: string }) {
 }
 
 export function VyapaarAssistant() {
-  const { language, profile } = useWorkspace();
-  const strings = UI_STRINGS[language];
+  const { language, strings, profile } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -258,7 +256,7 @@ export function VyapaarAssistant() {
                     <button
                       type="button"
                       onClick={() => handleCopy(m.id, m.content)}
-                      className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800"
+                      className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-slate-800"
                     >
                       {copiedId === m.id ? (
                         <Check className="w-3 h-3 text-[#15803D]" />
@@ -272,7 +270,7 @@ export function VyapaarAssistant() {
               </div>
             ))}
             {sending && (
-              <div className="text-xs text-slate-500 italic px-2">Thinking with your store data...</div>
+              <div className="text-xs text-slate-600 italic px-2">Thinking with your store data...</div>
             )}
             <div ref={listEndRef} />
           </div>

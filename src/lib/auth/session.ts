@@ -5,8 +5,55 @@ import { envConfig, isGoogleOAuthConfigured } from '@/lib/config/env';
 import type { SessionUser } from '@/lib/types/domain';
 
 export const SESSION_COOKIE_NAME = 'sv_session';
+export const PIN_UNLOCK_COOKIE_NAME = 'sv_pin_unlock';
 export const OAUTH_STATE_COOKIE_NAME = 'sv_oauth_state';
 const SESSION_TTL_SECONDS = 60 * 60 * 12;
+const PIN_UNLOCK_TTL_SECONDS = 60 * 15;
+
+export function signPinUnlockToken(sessionId: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ id: sessionId, exp: Date.now() + PIN_UNLOCK_TTL_SECONDS * 1000 }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', deriveKey('pin-unlock'))
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyPinUnlockToken(
+  rawToken: string | undefined | null,
+  expectedSessionId: string
+): boolean {
+  if (!rawToken || typeof rawToken !== 'string') return false;
+  const parts = rawToken.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', deriveKey('pin-unlock'))
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (
+    sigBuf.length !== expBuf.length ||
+    !crypto.timingSafeEqual(new Uint8Array(sigBuf), new Uint8Array(expBuf))
+  ) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      id?: string;
+      exp?: number;
+    };
+    return Boolean(
+      parsed.id === expectedSessionId && typeof parsed.exp === 'number' && Date.now() <= parsed.exp
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface InternalSessionData {
   id: string;

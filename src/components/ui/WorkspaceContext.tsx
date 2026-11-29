@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { EN_STRINGS, loadLocaleStrings, type UIStrings } from '@/lib/i18n/labels';
 import type { AnalyticsBreakdown } from '@/lib/triage/engine';
 import type {
   ActivityLog,
@@ -34,7 +35,12 @@ interface WorkspaceState {
   notifications: NotificationItem[];
   triage: TriageReport | null;
   language: SupportedLanguage;
+  strings: UIStrings;
+  hasSecurityPin: boolean;
+  pinLocked: boolean;
   setLanguage: (lang: SupportedLanguage) => void;
+  setPinStatus: (hasPin: boolean, locked: boolean) => void;
+  lockCounter: () => Promise<void>;
   refreshWorkspace: (showSpinner?: boolean) => Promise<void>;
   refreshTriage: (useAi?: boolean) => Promise<TriageReport | null>;
   enterDemoMode: (reset?: boolean) => Promise<boolean>;
@@ -64,6 +70,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [triage, setTriage] = useState<TriageReport | null>(null);
   const [language, setLanguageState] = useState<SupportedLanguage>('en');
+  const [strings, setStrings] = useState<UIStrings>(EN_STRINGS);
+  const [hasSecurityPin, setHasSecurityPin] = useState(false);
+  const [pinLocked, setPinLocked] = useState(false);
 
   useEffect(() => {
     try {
@@ -71,6 +80,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore SSR
     }
+    let cancelled = false;
+    void loadLocaleStrings(language).then((loaded) => {
+      if (!cancelled) setStrings(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [language]);
 
   const setLanguage = useCallback((lang: SupportedLanguage) => {
@@ -84,6 +100,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ preferredLanguage: lang }),
+    }).catch(() => undefined);
+  }, []);
+
+  const setPinStatus = useCallback((hasPin: boolean, locked: boolean) => {
+    setHasSecurityPin(hasPin);
+    setPinLocked(locked);
+  }, []);
+
+  const lockCounter = useCallback(async () => {
+    setPinLocked(true);
+    await fetch('/api/auth/pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'lock' }),
     }).catch(() => undefined);
   }, []);
 
@@ -125,14 +155,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setActivities([]);
         setNotifications([]);
         setTriage(null);
+        setHasSecurityPin(false);
+        setPinLocked(false);
         return;
       }
 
-      const [invRes, triageRes] = await Promise.all([
-        fetch('/api/inventory', { cache: 'no-store' }),
-        fetch('/api/intelligence', { cache: 'no-store' }),
-      ]);
-
+      const invRes = await fetch('/api/inventory', { cache: 'no-store' });
       if (invRes.ok) {
         const inv = (await invRes.json()) as {
           profile: MerchantProfile;
@@ -142,6 +170,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           analytics: AnalyticsBreakdown;
           activities: ActivityLog[];
           notifications: NotificationItem[];
+          triage?: TriageReport;
+          hasSecurityPin?: boolean;
+          pinLocked?: boolean;
         };
         setProfile(inv.profile);
         setItems(inv.items);
@@ -150,6 +181,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setAnalytics(inv.analytics);
         setActivities(inv.activities);
         setNotifications(inv.notifications);
+        if (inv.triage) setTriage(inv.triage);
+        setHasSecurityPin(Boolean(inv.hasSecurityPin));
+        setPinLocked(Boolean(inv.pinLocked));
 
         try {
           const localLang = window.localStorage.getItem(LANG_STORAGE_KEY);
@@ -161,11 +195,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             setLanguageState(inv.profile.preferredLanguage);
           }
         }
-      }
-
-      if (triageRes.ok) {
-        const tData = (await triageRes.json()) as { report: TriageReport };
-        setTriage(tData.report);
       }
     } finally {
       setLoading(false);
@@ -243,7 +272,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       notifications,
       triage,
       language,
+      strings,
+      hasSecurityPin,
+      pinLocked,
       setLanguage,
+      setPinStatus,
+      lockCounter,
       refreshWorkspace,
       refreshTriage,
       enterDemoMode,
@@ -265,7 +299,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       notifications,
       triage,
       language,
+      strings,
+      hasSecurityPin,
+      pinLocked,
       setLanguage,
+      setPinStatus,
+      lockCounter,
       refreshWorkspace,
       refreshTriage,
       enterDemoMode,

@@ -9,7 +9,7 @@ import { CustomBundleBuilder } from '@/components/promos/CustomBundleBuilder';
 import { CounterPosterPreview, type PosterTheme } from '@/components/promos/CounterPosterPreview';
 import { PromoOutputsGrid } from '@/components/promos/PromoOutputsGrid';
 import { formatINR } from '@/lib/format/indian';
-import { LANGUAGE_META, TONE_META, UI_STRINGS } from '@/lib/i18n/labels';
+import { LANGUAGE_META, TONE_META } from '@/lib/i18n/labels';
 import type {
   GeneratedPromoContent,
   PromoTone,
@@ -24,6 +24,7 @@ function PromoStudioInner() {
     customBundles,
     profile,
     language: defaultLang,
+    strings,
     refreshWorkspace,
   } = useWorkspace();
 
@@ -63,7 +64,6 @@ function PromoStudioInner() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const strings = UI_STRINGS[defaultLang];
   const promoLang = promoLangOverride ?? defaultLang;
 
   const allBundles = useMemo(() => {
@@ -509,7 +509,7 @@ function PromoStudioInner() {
 export default function PromosPage() {
   return (
     <AppShell>
-      <Suspense fallback={<p className="text-sm text-slate-500 p-6">Loading Promo Studio...</p>}>
+      <Suspense fallback={<p className="text-sm text-slate-600 p-6">Loading Promo Studio...</p>}>
         <PromoStudioInner />
       </Suspense>
     </AppShell>

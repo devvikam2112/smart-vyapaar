@@ -2,19 +2,17 @@
 
 import React from 'react';
 import { BarChart3, Info } from 'lucide-react';
-import { AppShell } from '@/components/layout/AppShell';
-import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import {
   CategoryValuationChart,
   ExpiryTimelineChart,
   StockHealthSummary,
 } from '@/components/charts/RetailCharts';
+import { AppShell } from '@/components/layout/AppShell';
+import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import { formatIndianNumber, formatINR } from '@/lib/format/indian';
-import { UI_STRINGS } from '@/lib/i18n/labels';
 
 function AnalyticsContent() {
-  const { metrics, analytics, language } = useWorkspace();
-  const strings = UI_STRINGS[language];
+  const { metrics, analytics, language, strings } = useWorkspace();
 
   return (
     <div className="space-y-6">
@@ -30,7 +28,7 @@ function AnalyticsContent() {
       {/* Summary Banner */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
-          <p className="text-xs font-semibold text-slate-500 uppercase">
+          <p className="text-xs font-semibold text-slate-600 uppercase">
             {strings.totalInventoryValue}
           </p>
           <p className="text-2xl font-extrabold text-[#0B2545] mt-1">
@@ -38,7 +36,7 @@ function AnalyticsContent() {
           </p>
         </div>
         <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
-          <p className="text-xs font-semibold text-slate-500 uppercase">
+          <p className="text-xs font-semibold text-slate-600 uppercase">
             {strings.totalUnitsTitle}
           </p>
           <p className="text-2xl font-extrabold text-[#15803D] mt-1">
@@ -46,7 +44,7 @@ function AnalyticsContent() {
           </p>
         </div>
         <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
-          <p className="text-xs font-semibold text-slate-500 uppercase">
+          <p className="text-xs font-semibold text-slate-600 uppercase">
             {strings.clearanceRecoveryEst}
           </p>
           <p className="text-2xl font-extrabold text-amber-700 mt-1">
@@ -54,7 +52,7 @@ function AnalyticsContent() {
           </p>
         </div>
         <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
-          <p className="text-xs font-semibold text-slate-500 uppercase">
+          <p className="text-xs font-semibold text-slate-600 uppercase">
             {strings.activeCategoriesLabel}
           </p>
           <p className="text-2xl font-extrabold text-[#0B2545] mt-1">
@@ -92,7 +90,7 @@ function AnalyticsContent() {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
               <thead>
-                <tr className="border-b border-slate-200 text-slate-500">
+                <tr className="border-b border-slate-200 text-slate-600">
                   <th className="py-2 font-semibold">{strings.colCategory}</th>
                   <th className="py-2 font-semibold">{strings.colSkus}</th>
                   <th className="py-2 font-semibold">{strings.colUnits}</th>
@@ -116,7 +114,6 @@ function AnalyticsContent() {
         </section>
       </div>
 
-      {/* Honest Data Integrity Disclosure */}
       <div className="rounded-2xl bg-[#EFF4FA] border border-slate-200 p-4 flex items-start gap-3 text-xs text-slate-700">
         <Info className="w-4 h-4 text-[#0B2545] shrink-0 mt-0.5" aria-hidden="true" />
         <p>

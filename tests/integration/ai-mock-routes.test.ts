@@ -58,16 +58,17 @@ vi.mock('@google/genai', () => ({
 }));
 
 import { POST as demoPost } from '@/app/api/auth/demo/route';
+import { GET as pinGet, POST as pinPost } from '@/app/api/auth/pin/route';
 import { DELETE as bundlesDelete, GET as bundlesGet, POST as bundlesPost } from '@/app/api/bundles/route';
 import { POST as intelligencePost } from '@/app/api/intelligence/route';
 import { GET as exportGet } from '@/app/api/inventory/export/route';
-import { POST as inventoryPost } from '@/app/api/inventory/route';
+import { GET as inventoryGet, POST as inventoryPost } from '@/app/api/inventory/route';
 import { POST as samplePost } from '@/app/api/inventory/sample/route';
 import { POST as scanPost } from '@/app/api/inventory/scan/route';
 import { PATCH as merchantPatch } from '@/app/api/merchant/route';
 import { POST as promosPost } from '@/app/api/promos/route';
 import { clearAiCacheForTests } from '@/lib/ai/client';
-import { SESSION_COOKIE_NAME } from '@/lib/auth/session';
+import { PIN_UNLOCK_COOKIE_NAME, SESSION_COOKIE_NAME } from '@/lib/auth/session';
 import { resetRateLimiterForTests } from '@/lib/security/rateLimit';
 
 describe('Mocked Gemini AI Integration, Fallbacks & Additional Route Coverage', () => {
@@ -236,5 +237,94 @@ describe('Mocked Gemini AI Integration, Fallbacks & Additional Route Coverage', 
       }
     }
     expect(hit429).toBe(true);
+  });
+
+  it('serves unified /api/inventory triage and enforces Counter Security PIN lock & brute-force cap', async () => {
+    const unifiedRes = await inventoryGet(new Request('http://localhost/api/inventory'));
+    expect(unifiedRes.status).toBe(200);
+    const unified = await unifiedRes.json();
+    expect(unified.triage).toBeDefined();
+    expect(Array.isArray(unified.triage.urgentClearance)).toBe(true);
+    expect(unified.hasSecurityPin).toBe(false);
+    expect(unified.pinLocked).toBe(false);
+
+    // Enable 4-digit Counter PIN
+    const setRes = await pinPost(
+      new Request('http://localhost/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.91' },
+        body: JSON.stringify({ action: 'set', pin: '4829' }),
+      })
+    );
+    expect(setRes.status).toBe(200);
+    const unlockCookie = setRes.cookies.get(PIN_UNLOCK_COOKIE_NAME)?.value;
+    expect(unlockCookie).toBeTruthy();
+    if (unlockCookie) cookieJar.set(PIN_UNLOCK_COOKIE_NAME, unlockCookie);
+
+    // Explicitly lock counter and confirm GET reflects locked=true
+    const lockRes = await pinPost(
+      new Request('http://localhost/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'lock' }),
+      })
+    );
+    expect(lockRes.status).toBe(200);
+    cookieJar.delete(PIN_UNLOCK_COOKIE_NAME);
+
+    const lockedState = await (await pinGet(new Request('http://localhost/api/auth/pin'))).json();
+    expect(lockedState).toEqual({ hasPin: true, locked: true });
+
+    // Wrong PIN returns 401
+    const wrongRes = await pinPost(
+      new Request('http://localhost/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.91' },
+        body: JSON.stringify({ action: 'verify', pin: '0000' }),
+      })
+    );
+    expect(wrongRes.status).toBe(401);
+
+    // Correct PIN unlocks counter cleanly
+    const verifyRes = await pinPost(
+      new Request('http://localhost/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.91' },
+        body: JSON.stringify({ action: 'verify', pin: '4829' }),
+      })
+    );
+    expect(verifyRes.status).toBe(200);
+    const refreshedUnlock = verifyRes.cookies.get(PIN_UNLOCK_COOKIE_NAME)?.value;
+    if (refreshedUnlock) cookieJar.set(PIN_UNLOCK_COOKIE_NAME, refreshedUnlock);
+
+    const unlockedState = await (await pinGet(new Request('http://localhost/api/auth/pin'))).json();
+    expect(unlockedState).toEqual({ hasPin: true, locked: false });
+
+    // Remove PIN cleanly
+    const removeRes = await pinPost(
+      new Request('http://localhost/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.91' },
+        body: JSON.stringify({ action: 'remove', pin: '4829' }),
+      })
+    );
+    expect(removeRes.status).toBe(200);
+
+    // Brute-force lockout (>6 PIN calls/min -> 429)
+    let hitPin429 = false;
+    for (let i = 0; i < 6; i += 1) {
+      const r = await pinPost(
+        new Request('http://localhost/api/auth/pin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.91' },
+          body: JSON.stringify({ action: 'verify', pin: '1234' }),
+        })
+      );
+      if (r.status === 429) {
+        hitPin429 = true;
+        break;
+      }
+    }
+    expect(hitPin429).toBe(true);
   });
 });

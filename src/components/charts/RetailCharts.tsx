@@ -1,21 +1,22 @@
+'use client';
+
 import React from 'react';
 import { formatINR } from '@/lib/format/indian';
-import { UI_STRINGS } from '@/lib/i18n/labels';
+import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import { localizeChartBucket, localizeStockHealthLabel } from '@/lib/i18n/localizeRuntime';
 import type { AnalyticsBreakdown } from '@/lib/triage/engine';
 import type { SupportedLanguage } from '@/lib/types/domain';
 
 export function CategoryValuationChart({
   data,
-  language = 'en',
 }: {
   data: AnalyticsBreakdown['categoryDistribution'];
   language?: SupportedLanguage;
 }) {
-  const strings = UI_STRINGS[language];
+  const { strings } = useWorkspace();
 
   if (data.length === 0) {
-    return <p className="text-sm text-slate-500 py-6 text-center">{strings.noCategoryData}</p>;
+    return <p className="text-sm text-slate-600 py-6 text-center">{strings.noCategoryData}</p>;
   }
 
   const maxVal = Math.max(...data.map((d) => d.valuation), 1);
@@ -30,7 +31,7 @@ export function CategoryValuationChart({
               <span className="font-semibold text-slate-800">{row.category}</span>
               <span className="font-mono text-slate-700">
                 {formatINR(row.valuation, true)}{' '}
-                <span className="text-slate-500 font-sans">
+                <span className="text-slate-600 font-sans">
                   ({row.totalUnits} {strings.unitsLabel})
                 </span>
               </span>
@@ -99,7 +100,7 @@ export function StockHealthSummary({
   data: AnalyticsBreakdown['stockHealth'];
   language?: SupportedLanguage;
 }) {
-  const strings = UI_STRINGS[language];
+  const { strings } = useWorkspace();
   const total = data.reduce((sum, item) => sum + item.count, 0);
   const colors: Record<string, string> = {
     'Healthy Stock': '#15803D',
@@ -110,7 +111,7 @@ export function StockHealthSummary({
   };
 
   if (total === 0) {
-    return <p className="text-sm text-slate-500 py-6 text-center">{strings.addProductsHealth}</p>;
+    return <p className="text-sm text-slate-600 py-6 text-center">{strings.addProductsHealth}</p>;
   }
 
   return (

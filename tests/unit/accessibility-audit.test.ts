@@ -49,16 +49,32 @@ describe('WCAG 2.1 AA Accessibility & Contrast Invariants', () => {
     for (const modalRel of [
       'src/components/inventory/InventoryFormModal.tsx',
       'src/components/inventory/CounterSaleModal.tsx',
+      'src/components/layout/PinLockOverlay.tsx',
     ]) {
       const content = fs.readFileSync(path.join(root, modalRel), 'utf8');
       expect(content, `${modalRel} must use keyboard focus trap`).toContain('useFocusTrap');
       expect(content).toContain('aria-modal="true"');
     }
 
-    const promoGrid = fs.readFileSync(
-      path.join(root, 'src/components/promos/PromoOutputsGrid.tsx'),
-      'utf8'
-    );
-    expect(promoGrid).not.toContain('bg-[#16A34A]');
+    const tsxFiles: string[] = [];
+    const walkTsx = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkTsx(full);
+        else if (entry.name.endsWith('.tsx')) tsxFiles.push(full);
+      }
+    };
+    walkTsx(path.join(root, 'src'));
+
+    for (const file of tsxFiles) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(content, `${file} should use AA #15803D instead of #16A34A`).not.toContain('bg-[#16A34A]');
+      expect(content, `${file} should use accessible placeholder contrast`).not.toContain(
+        'placeholder:text-slate-400'
+      );
+      expect(content, `${file} should use >=AA text-slate-600 instead of text-slate-500`).not.toContain(
+        'text-slate-500'
+      );
+    }
   });
 });

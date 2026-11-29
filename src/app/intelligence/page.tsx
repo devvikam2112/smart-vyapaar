@@ -15,7 +15,6 @@ import { AppShell } from '@/components/layout/AppShell';
 import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import { Badge } from '@/components/ui/Badge';
 import { formatIndianDate, formatINR } from '@/lib/format/indian';
-import { UI_STRINGS } from '@/lib/i18n/labels';
 import {
   localizeBundleCopy,
   localizeClearanceAction,
@@ -25,9 +24,8 @@ import {
 } from '@/lib/i18n/localizeRuntime';
 
 function IntelligenceContent() {
-  const { triage, items, language, refreshTriage } = useWorkspace();
+  const { triage, items, language, strings, refreshTriage } = useWorkspace();
   const [running, setRunning] = useState(false);
-  const strings = UI_STRINGS[language];
 
   async function handleRunAnalysis() {
     setRunning(true);
@@ -93,7 +91,7 @@ function IntelligenceContent() {
         </div>
 
         {!triage || triage.urgentClearance.length === 0 ? (
-          <div className="rounded-2xl bg-white border border-slate-200 p-6 text-sm text-slate-500">
+          <div className="rounded-2xl bg-white border border-slate-200 p-6 text-sm text-slate-600">
             {strings.noClearanceMsg}
           </div>
         ) : (
@@ -110,7 +108,7 @@ function IntelligenceContent() {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <h3 className="font-bold text-base text-[#0B2545]">{c.itemName}</h3>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-600">
                           {c.category} • {c.quantity} {strings.unitsLabel} • MRP{' '}
                           {formatINR(c.unitPrice)}
                         </p>
@@ -127,7 +125,7 @@ function IntelligenceContent() {
                         >
                           {localizePriority(c.priority, language).toUpperCase()}
                         </Badge>
-                        <span className="text-[11px] font-mono text-slate-500">
+                        <span className="text-[11px] font-mono text-slate-600">
                           {formatIndianDate(c.expiryDate)}
                         </span>
                       </div>
@@ -159,7 +157,7 @@ function IntelligenceContent() {
                             {strings.suggestOffPrefix} {c.suggestedDiscountPercent}% {strings.offSuffix} (
                             {formatINR(c.discountedPrice)})
                           </span>
-                          <span className="block text-slate-500">
+                          <span className="block text-slate-600">
                             {strings.estRecoveryLabel} {formatINR(c.estimatedRecoveryValue, true)}
                           </span>
                         </>
@@ -202,7 +200,7 @@ function IntelligenceContent() {
         </div>
 
         {!triage || triage.restockAlerts.length === 0 ? (
-          <div className="rounded-2xl bg-white border border-slate-200 p-6 text-sm text-slate-500">
+          <div className="rounded-2xl bg-white border border-slate-200 p-6 text-sm text-slate-600">
             {strings.noRestockMsg}
           </div>
         ) : (
@@ -215,7 +213,7 @@ function IntelligenceContent() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="font-bold text-sm text-[#0B2545]">{r.itemName}</h3>
-                    <p className="text-xs text-slate-500">{r.category}</p>
+                    <p className="text-xs text-slate-600">{r.category}</p>
                   </div>
                   <Badge tone={r.priority === 'critical' ? 'critical' : 'warning'}>
                     {localizePriority(r.priority, language)}
@@ -264,7 +262,7 @@ function IntelligenceContent() {
         </div>
 
         {!triage || triage.smartBundling.length === 0 ? (
-          <div className="rounded-2xl bg-white border border-slate-200 p-6 text-sm text-slate-500">
+          <div className="rounded-2xl bg-white border border-slate-200 p-6 text-sm text-slate-600">
             {strings.noBundlingMsg}
           </div>
         ) : (
@@ -309,7 +307,7 @@ function IntelligenceContent() {
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
                     <div className="text-xs">
-                      <span className="text-slate-500 line-through mr-2">
+                      <span className="text-slate-600 line-through mr-2">
                         {formatINR(b.originalTotal)}
                       </span>
                       <span className="text-base font-extrabold text-[#0B2545]">

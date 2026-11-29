@@ -20,12 +20,10 @@ import { AppShell } from '@/components/layout/AppShell';
 import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import { Badge } from '@/components/ui/Badge';
 import { CounterSaleModal } from '@/components/inventory/CounterSaleModal';
-import { formatIndianDate, formatIndianNumber, formatINR } from '@/lib/format/indian';
-import { CategoryValuationChart, StockHealthSummary } from '@/components/charts/RetailCharts';
-import { UI_STRINGS } from '@/lib/i18n/labels';
+import { DashboardInsightsSection } from '@/components/dashboard/DashboardInsightsSection';
+import { formatIndianNumber, formatINR } from '@/lib/format/indian';
 import {
   formatPlaybookSummary,
-  localizeActivitySummary,
   localizeClearanceReasons,
   localizePriority,
   localizeRestockExplanation,
@@ -40,6 +38,7 @@ function DashboardContent() {
     activities,
     triage,
     language,
+    strings,
     refreshTriage,
     refreshWorkspace,
     loadSampleData,
@@ -48,8 +47,6 @@ function DashboardContent() {
   const [loadingSample, setLoadingSample] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
   const [saleBanner, setSaleBanner] = useState<string | null>(null);
-
-  const strings = UI_STRINGS[language];
 
   async function handleRunAiTriage() {
     setRunningAi(true);
@@ -318,7 +315,7 @@ function DashboardContent() {
           </div>
 
           {!triage || triage.urgentClearance.length === 0 ? (
-            <p className="text-sm text-slate-500 py-4">{strings.noUrgentClearance}</p>
+            <p className="text-sm text-slate-600 py-4">{strings.noUrgentClearance}</p>
           ) : (
             <div className="space-y-3">
               {triage.urgentClearance.slice(0, 4).map((c) => {
@@ -368,7 +365,7 @@ function DashboardContent() {
           </div>
 
           {!triage || triage.restockAlerts.length === 0 ? (
-            <p className="text-sm text-slate-500 py-4">{strings.aboveMinThresholds}</p>
+            <p className="text-sm text-slate-600 py-4">{strings.aboveMinThresholds}</p>
           ) : (
             <div className="space-y-3">
               {triage.restockAlerts.slice(0, 4).map((r) => (
@@ -391,7 +388,7 @@ function DashboardContent() {
                     <p className="text-sm font-extrabold text-[#0B2545]">
                       +{r.recommendedReorderQty} {strings.unitsLabel}
                     </p>
-                    <p className="text-xs text-slate-500 font-medium">
+                    <p className="text-xs text-slate-600 font-medium">
                       {strings.estPrefix} {formatINR(r.estimatedCost, true)}
                     </p>
                   </div>
@@ -432,46 +429,16 @@ function DashboardContent() {
       </div>
 
       {/* Visual Summaries + Recent Activities */}
-      <div className="grid lg:grid-cols-3 gap-6">
-        <section className="rounded-2xl bg-white border border-slate-200 p-6 shadow-sm space-y-4">
-          <h2 className="text-lg font-bold text-[#0B2545]">{strings.categoryValuation}</h2>
-          <CategoryValuationChart data={analytics?.categoryDistribution ?? []} language={language} />
-        </section>
-
-        <section className="rounded-2xl bg-white border border-slate-200 p-6 shadow-sm space-y-4">
-          <h2 className="text-lg font-bold text-[#0B2545]">{strings.stockHealth}</h2>
-          <StockHealthSummary data={analytics?.stockHealth ?? []} language={language} />
-        </section>
-
-        <section className="rounded-2xl bg-white border border-slate-200 p-6 shadow-sm space-y-4">
-          <h2 className="text-lg font-bold text-[#0B2545]">{strings.recentActivities}</h2>
-          {activities.length === 0 ? (
-            <p className="text-sm text-slate-500">{strings.noRecentActivities}</p>
-          ) : (
-            <ul className="space-y-3.5">
-              {activities.slice(0, 5).map((act) => (
-                <li key={act.id} className="text-sm border-l-2 border-[#15803D] pl-3.5 space-y-0.5">
-                  <p className="font-semibold text-slate-800">
-                    {localizeActivitySummary(act.summary, language)}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {formatIndianDate(act.timestamp.slice(0, 10))} •{' '}
-                    {new Date(act.timestamp).toLocaleTimeString('en-IN', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+      <DashboardInsightsSection
+        analytics={analytics}
+        activities={activities}
+        language={language}
+        strings={strings}
+      />
 
       <CounterSaleModal
         open={counterOpen}
         items={items}
-        language={language}
         onClose={() => setCounterOpen(false)}
         onAdjusted={async ({ item, action, amount, lowStockTriggered }) => {
           setSaleBanner(

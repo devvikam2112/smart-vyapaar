@@ -3,15 +3,14 @@
 import React, { useRef, useState } from 'react';
 import { AlertTriangle, MinusCircle, PlusCircle, ShoppingBag, X } from 'lucide-react';
 import { useFocusTrap } from '@/components/ui/useFocusTrap';
-import { UI_STRINGS } from '@/lib/i18n/labels';
-import type { InventoryItem, SupportedLanguage } from '@/lib/types/domain';
+import { useWorkspace } from '@/components/ui/WorkspaceContext';
+import type { InventoryItem } from '@/lib/types/domain';
 
 interface CounterSaleModalProps {
   open: boolean;
   items: InventoryItem[];
   initialItemId?: string;
   initialAction?: 'sell' | 'restock';
-  language: SupportedLanguage;
   onClose: () => void;
   onAdjusted: (info: {
     item: InventoryItem;
@@ -26,12 +25,11 @@ export function CounterSaleModal({
   items,
   initialItemId,
   initialAction = 'sell',
-  language,
   onClose,
   onAdjusted,
 }: CounterSaleModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
-  const strings = UI_STRINGS[language];
+  const { strings } = useWorkspace();
   const [selectedId, setSelectedId] = useState(initialItemId || '');
   const [action, setAction] = useState<'sell' | 'restock'>(initialAction);
   const [amount, setAmount] = useState('1');

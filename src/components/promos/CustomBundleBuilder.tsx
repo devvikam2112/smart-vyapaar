@@ -82,7 +82,7 @@ export function CustomBundleBuilder({
       {picked.length >= 2 && (
         <div className="rounded-lg bg-white border border-emerald-200 p-3 text-xs flex items-center justify-between gap-2">
           <div>
-            <span className="text-slate-500">MRP {formatINR(total)}</span>
+            <span className="text-slate-600">MRP {formatINR(total)}</span>
             <span className="block font-bold text-[#15803D]">
               Offer: {formatINR(offer)} (Save {formatINR(savings)})
             </span>

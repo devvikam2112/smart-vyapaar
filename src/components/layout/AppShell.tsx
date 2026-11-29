@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   FlaskConical,
   LayoutDashboard,
+  Lock,
   LogOut,
   Megaphone,
   Menu,
@@ -20,10 +21,11 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_TAGLINE, SmartVyapaarLogo } from '@/components/brand/SmartVyapaarLogo';
 import { VyapaarAssistant } from '@/components/chat/VyapaarAssistant';
+import { PinLockOverlay } from '@/components/layout/PinLockOverlay';
 import { Badge } from '@/components/ui/Badge';
 import { useFocusTrap } from '@/components/ui/useFocusTrap';
 import { useWorkspace } from '@/components/ui/WorkspaceContext';
-import { LANGUAGE_META, UI_STRINGS } from '@/lib/i18n/labels';
+import { LANGUAGE_META } from '@/lib/i18n/labels';
 import { localizeNotification, localizeSeverity } from '@/lib/i18n/localizeRuntime';
 import type { SupportedLanguage } from '@/lib/types/domain';
 
@@ -38,6 +40,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     profile,
     notifications,
     language,
+    strings,
+    hasSecurityPin,
+    pinLocked,
+    setPinStatus,
+    lockCounter,
     setLanguage,
     enterDemoMode,
     refreshWorkspace,
@@ -70,7 +77,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const strings = UI_STRINGS[language];
 
   const navItems = [
     { href: '/dashboard', label: strings.navDashboard, icon: LayoutDashboard },
@@ -358,7 +364,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
                     {notifications.length === 0 ? (
-                      <p className="p-4 text-sm text-slate-500 text-center">{strings.noActiveAlerts}</p>
+                      <p className="p-4 text-sm text-slate-600 text-center">{strings.noActiveAlerts}</p>
                     ) : (
                       notifications.slice(0, 8).map((alert) => {
                         const localized = localizeNotification(alert, language);
@@ -402,7 +408,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 <button
                                   type="button"
                                   onClick={() => void dismissAlert(alert.id)}
-                                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800"
+                                  className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-slate-800"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   {strings.markRead}
@@ -421,7 +427,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
               <div className="hidden md:block text-right">
                 <p className="text-sm font-semibold text-slate-900">{user.name}</p>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-600">
                   {user.mode === 'google'
                     ? strings.accountGoogle
                     : user.mode === 'local'
@@ -429,6 +435,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       : strings.accountDemo}
                 </p>
               </div>
+              {hasSecurityPin && !pinLocked && (
+                <button
+                  type="button"
+                  onClick={() => void lockCounter()}
+                  aria-label="Lock Counter Terminal"
+                  title="Lock Counter Terminal"
+                  className="p-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-amber-50 hover:text-amber-900 hover:border-amber-300 transition"
+                >
+                  <Lock className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -448,6 +465,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
         <VyapaarAssistant />
+        {hasSecurityPin && pinLocked && (
+          <PinLockOverlay
+            businessName={profile?.businessName || 'SmartVyapaar Store'}
+            onUnlocked={() => setPinStatus(true, false)}
+            onLogout={async () => {
+              await logout();
+              router.push('/');
+            }}
+          />
+        )}
       </div>
     </div>
   );
