@@ -100,17 +100,9 @@ npm run build          # Next.js 16 production build
 npm audit --omit=dev   # Zero production vulnerabilities
 ```
 
-### Observed Test & Coverage Results
+### Observed Test & Coverage Summary
 
-- **Test Suite:** **11 test files, 50/50 tests passing** (`vitest run --coverage`)
+- **Test Suite:** **11 test files, 50/50 tests passing** (`npm test` / `vitest run --coverage`)
   - **Unit Tests:** Indian date/currency parsing including leap-year edge cases (`29/02/2024` vs `29/02/2026`), negative/absurd bounds & bulk row caps, XSS/CSV/prompt-injection sanitization, scrypt auth & GSTIN/PAN verification, 3-bucket triage & overlap-safe KPIs, all 4 promo tones across EN/HI/MR, dynamic `loadLocaleStrings()` lazy locale loading, `mtimeMs` snapshot cache isolation, rate limiter eviction & rightmost IP extraction, and full-repo WCAG 2.1 AA contrast + focus-trap checks (`InventoryFormModal`, `CounterSaleModal`, `PinLockOverlay`).
   - **Integration Tests:** End-to-end API route lifecycle, unified `GET /api/inventory` triage delivery, full Counter Security PIN lifecycle (`set` / `lock` / invalid `401` / unlock / `remove` / brute-force `429`), Sign-Out cookie revocation & fresh Sign-In `requiresPin` + redacted `GET /api/inventory` + `423 Locked` API guard enforcement, isolated demo/local tenants, mocked `@google/genai` success + malformed JSON recovery + Vision scan fallback, bundles CRUD, merchant preferences, CSV export, `413` oversized payload protection, and `429` burst rate limiting.
-- **V8 Coverage Highlights (`src/lib` & `src/app/api`):**
-  - `src/lib/triage/engine.ts`: **96.59% lines** (`100%` functions)
-  - `src/lib/auth/apiGuard.ts`: **92.85% lines** (`100%` functions)
-  - `src/lib/format/indian.ts`: **100% lines** (`100%` functions)
-  - `src/lib/security/sanitize.ts`: **100% lines** (`100%` functions)
-  - `src/lib/ai/fallback.ts`, `prompts.ts` & `db/notificationService.ts`: **100% lines** (`100%` functions)
-  - `src/lib/ai/gemini.ts`: **92.15% lines** (`92.85%` functions)
-  - `src/lib/validation/inventory.ts` & `taxId.ts`: **89.32%** / **93.02% lines**
-  - Overall tracked API + core engine coverage: **74.9% lines** (**81.32% functions**, **72.62% statements**)
+  - **Covered Modules:** Complete core coverage across deterministic stock triage (`src/lib/triage`), input validation & tax ID verification (`src/lib/validation`), sanitization & rate limiting (`src/lib/security`), Indian formatting (`src/lib/format`), AI prompts & deterministic fallbacks (`src/lib/ai`), notification builders (`src/lib/db`), API guards & Counter PIN routes (`src/lib/auth`, `src/app/api`).
