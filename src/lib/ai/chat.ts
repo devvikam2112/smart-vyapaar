@@ -1,5 +1,5 @@
-import { GoogleGenAI } from '@google/genai';
 import { envConfig, isGeminiConfigured } from '@/lib/config/env';
+import { generateGeminiWithFallback } from '@/lib/ai/client';
 import { formatIndianDate, formatIndianNumber, formatINR } from '@/lib/format/indian';
 import {
   buildAnalyticsBreakdown,
@@ -375,7 +375,6 @@ export async function generateVyapaarChatReply(params: {
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey: envConfig.geminiApiKey });
     const metrics = calculateDashboardMetrics(items);
     const triage = runDeterministicTriage(items);
 
@@ -422,8 +421,7 @@ export async function generateVyapaarChatReply(params: {
       .filter(Boolean)
       .join('\n\n');
 
-    const response = await ai.models.generateContent({
-      model: envConfig.geminiModel,
+    const response = await generateGeminiWithFallback({
       contents: prompt,
     });
 

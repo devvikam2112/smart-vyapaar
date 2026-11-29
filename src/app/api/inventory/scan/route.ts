@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import { z } from 'zod';
 import { requireApiSession } from '@/lib/auth/apiGuard';
-import { envConfig, isGeminiConfigured } from '@/lib/config/env';
+import { isGeminiConfigured } from '@/lib/config/env';
+import { generateGeminiWithFallback } from '@/lib/ai/client';
 import { getTodayIsoDate } from '@/lib/format/indian';
 
 const scanRequestSchema = z.object({
@@ -47,11 +48,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey: envConfig.geminiApiKey });
     const base64Clean = parsed.data.imageBase64.replace(/^data:image\/\w+;base64,/, '');
 
-    const response = await ai.models.generateContent({
-      model: envConfig.geminiModel,
+    const response = await generateGeminiWithFallback({
       contents: [
         {
           inlineData: {

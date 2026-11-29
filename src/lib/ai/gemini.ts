@@ -1,6 +1,7 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import { z } from 'zod';
-import { envConfig, isGeminiConfigured } from '@/lib/config/env';
+import { isGeminiConfigured } from '@/lib/config/env';
+import { generateGeminiWithFallback } from '@/lib/ai/client';
 import { formatINR } from '@/lib/format/indian';
 import { sanitizeText } from '@/lib/validation/inventory';
 import type {
@@ -59,20 +60,6 @@ export function validateAiPromoOutput(rawJson: string) {
   return aiPromoSchema.parse(parsed);
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs = 12_000): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Gemini API request timed out.')), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 export async function enhanceTriageWithGemini(
   items: InventoryItem[],
   deterministicReport: TriageReport,
@@ -83,7 +70,6 @@ export async function enhanceTriageWithGemini(
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey: envConfig.geminiApiKey });
     const compactItems = items.slice(0, 35).map((i) => ({
       id: i.id,
       name: i.name,
@@ -103,48 +89,45 @@ export async function enhanceTriageWithGemini(
       `Provide practical, concise Indian retail guidance: an executive summary, 3 insights, sharper action tips for flagged clearance items, and up to 3 smart product bundles using ONLY valid itemIds from the snapshot.`,
     ].join('\n');
 
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: envConfig.geminiModel,
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              aiSummary: { type: Type.STRING },
-              insights: { type: Type.ARRAY, items: { type: Type.STRING } },
-              clearanceActions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    itemId: { type: Type.STRING },
-                    recommendedAction: { type: Type.STRING },
-                  },
-                  required: ['itemId', 'recommendedAction'],
+    const response = await generateGeminiWithFallback({
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            aiSummary: { type: Type.STRING },
+            insights: { type: Type.ARRAY, items: { type: Type.STRING } },
+            clearanceActions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  itemId: { type: Type.STRING },
+                  recommendedAction: { type: Type.STRING },
                 },
-              },
-              bundleSuggestions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    title: { type: Type.STRING },
-                    itemIds: { type: Type.ARRAY, items: { type: Type.STRING } },
-                    reason: { type: Type.STRING },
-                    discountPercent: { type: Type.NUMBER },
-                    potentialBenefit: { type: Type.STRING },
-                  },
-                  required: ['title', 'itemIds', 'reason', 'discountPercent', 'potentialBenefit'],
-                },
+                required: ['itemId', 'recommendedAction'],
               },
             },
-            required: ['aiSummary', 'insights'],
+            bundleSuggestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  itemIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  reason: { type: Type.STRING },
+                  discountPercent: { type: Type.NUMBER },
+                  potentialBenefit: { type: Type.STRING },
+                },
+                required: ['title', 'itemIds', 'reason', 'discountPercent', 'potentialBenefit'],
+              },
+            },
           },
+          required: ['aiSummary', 'insights'],
         },
-      })
-    );
+      },
+    });
 
     if (!response.text) return deterministicReport;
     const validated = validateAiTriageOutput(response.text);
@@ -329,7 +312,6 @@ export async function generatePromoWithGemini(
   };
 
   try {
-    const ai = new GoogleGenAI({ apiKey: envConfig.geminiApiKey });
     const prompt = [
       `You are a hyperlocal Indian retail copywriter for "${sanitizeText(params.shopName, 80)}" located in "${sanitizeText(params.shopLocation, 80)}".`,
       `Write promotional copy in ${languageNames[params.language]} with a "${params.tone}" marketing tone.`,
@@ -345,36 +327,33 @@ export async function generatePromoWithGemini(
       .filter(Boolean)
       .join('\n');
 
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: envConfig.geminiModel,
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              whatsappMessage: { type: Type.STRING },
-              advertisementCopy: { type: Type.STRING },
-              clearanceAnnouncement: { type: Type.STRING },
-              bundlePromo: { type: Type.STRING },
-              signboardHeadline: { type: Type.STRING },
-              signboardSubtext: { type: Type.STRING },
-              shortCaption: { type: Type.STRING },
-            },
-            required: [
-              'whatsappMessage',
-              'advertisementCopy',
-              'clearanceAnnouncement',
-              'bundlePromo',
-              'signboardHeadline',
-              'signboardSubtext',
-              'shortCaption',
-            ],
+    const response = await generateGeminiWithFallback({
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            whatsappMessage: { type: Type.STRING },
+            advertisementCopy: { type: Type.STRING },
+            clearanceAnnouncement: { type: Type.STRING },
+            bundlePromo: { type: Type.STRING },
+            signboardHeadline: { type: Type.STRING },
+            signboardSubtext: { type: Type.STRING },
+            shortCaption: { type: Type.STRING },
           },
+          required: [
+            'whatsappMessage',
+            'advertisementCopy',
+            'clearanceAnnouncement',
+            'bundlePromo',
+            'signboardHeadline',
+            'signboardSubtext',
+            'shortCaption',
+          ],
         },
-      })
-    );
+      },
+    });
 
     if (!response.text) return fallback;
     const validated = validateAiPromoOutput(response.text);
