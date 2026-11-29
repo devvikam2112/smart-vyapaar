@@ -1,0 +1,254 @@
+'use client';
+
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type {
+  ActivityLog,
+  CustomBundle,
+  DashboardMetrics,
+  InventoryItem,
+  MerchantProfile,
+  NotificationItem,
+  SessionUser,
+  SupportedLanguage,
+  TriageReport,
+} from '@/lib/types/domain';
+import type { AnalyticsBreakdown } from '@/lib/triage/engine';
+
+interface SessionCapabilities {
+  googleOAuthConfigured: boolean;
+  geminiConfigured: boolean;
+  firestoreConfigured: boolean;
+}
+
+interface WorkspaceState {
+  loading: boolean;
+  authenticated: boolean;
+  user: SessionUser | null;
+  capabilities: SessionCapabilities;
+  profile: MerchantProfile | null;
+  items: InventoryItem[];
+  customBundles: CustomBundle[];
+  metrics: DashboardMetrics | null;
+  analytics: AnalyticsBreakdown | null;
+  activities: ActivityLog[];
+  notifications: NotificationItem[];
+  triage: TriageReport | null;
+  language: SupportedLanguage;
+  setLanguage: (lang: SupportedLanguage) => void;
+  refreshWorkspace: (showSpinner?: boolean) => Promise<void>;
+  refreshTriage: (useAi?: boolean) => Promise<TriageReport | null>;
+  enterDemoMode: (reset?: boolean) => Promise<boolean>;
+  logout: () => Promise<void>;
+  dismissAlert: (id: string) => Promise<void>;
+}
+
+const LANG_STORAGE_KEY = 'sv_preferred_language';
+const WorkspaceContext = createContext<WorkspaceState | null>(null);
+
+export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const [loading, setLoading] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [capabilities, setCapabilities] = useState<SessionCapabilities>({
+    googleOAuthConfigured: false,
+    geminiConfigured: false,
+    firestoreConfigured: false,
+  });
+  const [profile, setProfile] = useState<MerchantProfile | null>(null);
+  const [items, setItems] = useState<InventoryItem[]>([]);
+  const [customBundles, setCustomBundles] = useState<CustomBundle[]>([]);
+  const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsBreakdown | null>(null);
+  const [activities, setActivities] = useState<ActivityLog[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [triage, setTriage] = useState<TriageReport | null>(null);
+  const [language, setLanguageState] = useState<SupportedLanguage>('en');
+
+  // Hydrate persisted language preference immediately on mount
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+      if (saved === 'en' || saved === 'hi' || saved === 'mr') {
+        setLanguageState(saved);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      document.documentElement.lang = language;
+    } catch {
+      // Ignore SSR
+    }
+  }, [language]);
+
+  const setLanguage = useCallback((lang: SupportedLanguage) => {
+    setLanguageState(lang);
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // Ignore storage errors
+    }
+    void fetch('/api/merchant', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preferredLanguage: lang }),
+    }).catch(() => undefined);
+  }, []);
+
+  const refreshTriage = useCallback(async (useAi = false): Promise<TriageReport | null> => {
+    try {
+      const res = await fetch('/api/intelligence', {
+        method: useAi ? 'POST' : 'GET',
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { report: TriageReport };
+      setTriage(data.report);
+      return data.report;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const refreshWorkspace = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoading(true);
+    try {
+      const sessionRes = await fetch('/api/auth/session', { cache: 'no-store' });
+      const sessionData = (await sessionRes.json()) as {
+        authenticated: boolean;
+        user: SessionUser | null;
+        capabilities: SessionCapabilities;
+      };
+
+      setCapabilities(sessionData.capabilities);
+      setAuthenticated(sessionData.authenticated);
+      setUser(sessionData.user);
+
+      if (!sessionData.authenticated) {
+        setProfile(null);
+        setItems([]);
+        setCustomBundles([]);
+        setMetrics(null);
+        setAnalytics(null);
+        setActivities([]);
+        setNotifications([]);
+        setTriage(null);
+        return;
+      }
+
+      const [invRes, triageRes] = await Promise.all([
+        fetch('/api/inventory', { cache: 'no-store' }),
+        fetch('/api/intelligence', { cache: 'no-store' }),
+      ]);
+
+      if (invRes.ok) {
+        const inv = (await invRes.json()) as {
+          profile: MerchantProfile;
+          items: InventoryItem[];
+          customBundles?: CustomBundle[];
+          metrics: DashboardMetrics;
+          analytics: AnalyticsBreakdown;
+          activities: ActivityLog[];
+          notifications: NotificationItem[];
+        };
+        setProfile(inv.profile);
+        setItems(inv.items);
+        setCustomBundles(inv.customBundles ?? []);
+        setMetrics(inv.metrics);
+        setAnalytics(inv.analytics);
+        setActivities(inv.activities);
+        setNotifications(inv.notifications);
+
+        // Only adopt server profile language if localStorage has no explicit choice yet
+        try {
+          const localLang = window.localStorage.getItem(LANG_STORAGE_KEY);
+          if (!localLang && inv.profile?.preferredLanguage) {
+            setLanguageState(inv.profile.preferredLanguage);
+          }
+        } catch {
+          if (inv.profile?.preferredLanguage) {
+            setLanguageState(inv.profile.preferredLanguage);
+          }
+        }
+      }
+
+      if (triageRes.ok) {
+        const tData = (await triageRes.json()) as { report: TriageReport };
+        setTriage(tData.report);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const enterDemoMode = useCallback(
+    async (reset = false) => {
+      const res = await fetch('/api/auth/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reset }),
+      });
+      if (!res.ok) return false;
+      await refreshWorkspace();
+      return true;
+    },
+    [refreshWorkspace]
+  );
+
+  const logout = useCallback(async () => {
+    await fetch('/api/auth/session', { method: 'DELETE' });
+    await refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  const dismissAlert = useCallback(async (id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    await fetch('/api/merchant', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dismissNotificationId: id }),
+    });
+  }, []);
+
+  return (
+    <WorkspaceContext.Provider
+      value={{
+        loading,
+        authenticated,
+        user,
+        capabilities,
+        profile,
+        items,
+        customBundles,
+        metrics,
+        analytics,
+        activities,
+        notifications,
+        triage,
+        language,
+        setLanguage,
+        refreshWorkspace,
+        refreshTriage,
+        enterDemoMode,
+        logout,
+        dismissAlert,
+      }}
+    >
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+export function useWorkspace() {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error('useWorkspace must be used inside WorkspaceProvider.');
+  }
+  return ctx;
+}
