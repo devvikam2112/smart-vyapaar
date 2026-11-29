@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { get as blobGet, put as blobPut } from '@vercel/blob';
 import { JWT } from 'google-auth-library';
 import { envConfig, isFirestoreConfigured } from '@/lib/config/env';
 import {
@@ -51,6 +52,41 @@ const DATA_DIR = process.env.VERCEL
   ? path.join(os.tmpdir(), 'smart-vyapaar-data')
   : path.join(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'smartvyapaar-store.json');
+
+function isVercelBlobConfigured(): boolean {
+  return Boolean(
+    process.env.BLOB_READ_WRITE_TOKEN || (process.env.VERCEL && process.env.BLOB_STORE_ID)
+  );
+}
+
+function getUserBlobPath(emailKey: string): string {
+  const hash = crypto.createHash('sha256').update(emailKey).digest('hex');
+  return `smartvyapaar/users/${hash}.json`;
+}
+
+function getTenantBlobPath(tenantKey: string): string {
+  return `smartvyapaar/tenants/${tenantKey}.json`;
+}
+
+async function blobReadJson<T>(pathname: string): Promise<T | null> {
+  try {
+    const res = await blobGet(pathname, { access: 'private', useCache: false });
+    if (!res || res.statusCode !== 200 || !res.stream) return null;
+    const raw = await new Response(res.stream).text();
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function blobWriteJson(pathname: string, value: unknown): Promise<void> {
+  await blobPut(pathname, JSON.stringify(value, null, 2), {
+    access: 'private',
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    contentType: 'application/json',
+  });
+}
 
 let writeLock: Promise<void> = Promise.resolve();
 
@@ -220,6 +256,62 @@ export async function registerLocalMerchant(input: {
   const taxCheck =
     input.taxIdType === 'gstin' ? verifyGSTIN(input.taxIdValue) : verifyPAN(input.taxIdValue);
 
+  if (isVercelBlobConfigured()) {
+    const existing = await blobReadJson<LocalUserAccount>(getUserBlobPath(emailKey));
+    if (existing) {
+      throw new Error('EMAIL_ALREADY_REGISTERED');
+    }
+
+    const userId = `loc-${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    const user: LocalUserAccount = {
+      id: userId,
+      email: emailKey,
+      ownerName: input.ownerName,
+      passwordHash: hashPassword(input.password),
+      createdAt: now,
+    };
+
+    const tenantKey = getTenantStorageKey('local', userId);
+    const profile: MerchantProfile = {
+      id: tenantKey,
+      businessName: input.businessName,
+      businessCategory: input.businessCategory,
+      ownerName: input.ownerName,
+      shopLocation: input.shopLocation,
+      preferredLanguage: 'en',
+      currency: 'INR',
+      email: emailKey,
+      taxIdType: input.taxIdType,
+      gstin: input.taxIdType === 'gstin' ? taxCheck.normalized : undefined,
+      pan: input.taxIdType === 'pan' ? taxCheck.normalized : taxCheck.extractedPan,
+      taxIdVerified: taxCheck.valid,
+      taxIdDetails: taxCheck.message,
+      updatedAt: now,
+    };
+
+    const workspace: TenantWorkspace = {
+      profile,
+      items: [],
+      customBundles: [],
+      activities: [
+        {
+          id: `act-${crypto.randomUUID().slice(0, 8)}`,
+          action: 'profile_updated',
+          summary: `Registered store "${profile.businessName}" (${taxCheck.type.toUpperCase()} verified).`,
+          timestamp: now,
+        },
+      ],
+      dismissedNotificationIds: [],
+    };
+
+    await Promise.all([
+      blobWriteJson(getUserBlobPath(emailKey), user),
+      blobWriteJson(getTenantBlobPath(tenantKey), workspace),
+    ]);
+    return { user, profile };
+  }
+
   return withFileLock(async () => {
     const db = await readLocalDb();
     db.users = db.users ?? {};
@@ -283,6 +375,13 @@ export async function authenticateLocalMerchant(
   password: string
 ): Promise<LocalUserAccount | null> {
   const emailKey = email.trim().toLowerCase();
+  if (isVercelBlobConfigured()) {
+    const user = await blobReadJson<LocalUserAccount>(getUserBlobPath(emailKey));
+    if (!user) return null;
+    if (!verifyPassword(password, user.passwordHash)) return null;
+    return user;
+  }
+
   const db = await readLocalDb();
   const user = Object.values(db.users ?? {}).find((u) => u.email === emailKey);
   if (!user) return null;
@@ -300,6 +399,30 @@ async function ensureTenantWorkspace(
   if (mode === 'google' && isFirestoreConfigured()) {
     const remote = await loadFromFirestore(tenantKey);
     if (remote) return { tenantKey, workspace: remote };
+  }
+
+  if (isVercelBlobConfigured()) {
+    let workspace = await blobReadJson<TenantWorkspace>(getTenantBlobPath(tenantKey));
+    if (!workspace) {
+      workspace =
+        mode === 'demo'
+          ? {
+              profile: createDemoProfile(tenantKey),
+              items: createDemoInventory(),
+              customBundles: createDemoCustomBundles(),
+              activities: createDemoActivities(),
+              dismissedNotificationIds: [],
+            }
+          : createDefaultPrivateWorkspace(tenantKey, userHints);
+
+      await blobWriteJson(getTenantBlobPath(tenantKey), workspace);
+      if (mode === 'google' && isFirestoreConfigured()) {
+        await saveToFirestore(tenantKey, workspace);
+      }
+    } else if (!workspace.customBundles) {
+      workspace.customBundles = mode === 'demo' ? createDemoCustomBundles() : [];
+    }
+    return { tenantKey, workspace };
   }
 
   return withFileLock(async () => {
@@ -336,11 +459,15 @@ async function persistWorkspace(
   tenantKey: string,
   workspace: TenantWorkspace
 ): Promise<void> {
-  await withFileLock(async () => {
-    const db = await readLocalDb();
-    db.tenants[tenantKey] = workspace;
-    await writeLocalDb(db);
-  });
+  if (isVercelBlobConfigured()) {
+    await blobWriteJson(getTenantBlobPath(tenantKey), workspace);
+  } else {
+    await withFileLock(async () => {
+      const db = await readLocalDb();
+      db.tenants[tenantKey] = workspace;
+      await writeLocalDb(db);
+    });
+  }
 
   if (mode === 'google' && isFirestoreConfigured()) {
     await saveToFirestore(tenantKey, workspace);
