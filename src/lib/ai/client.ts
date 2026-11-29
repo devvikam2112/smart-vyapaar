@@ -1,7 +1,7 @@
 import { GoogleGenAI, type GenerateContentParameters, type GenerateContentResponse } from '@google/genai';
 import { envConfig } from '@/lib/config/env';
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs = 12_000): Promise<T> {
+async function withTimeout<T>(promise: Promise<T>, timeoutMs = 6_500): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -16,16 +16,21 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs = 12_000): Promise<
 }
 
 /**
- * Invokes Google Gemini with ordered model fallbacks (e.g. handling temporary 503 high demand
- * or deprecated model IDs cleanly before dropping back to deterministic retail logic).
+ * Invokes Google Gemini with fast ordered model fallbacks (low-latency Flash Lite first)
+ * so responses stay well within serverless budgets before falling back to deterministic retail logic.
  */
 export async function generateGeminiWithFallback(
   params: Omit<GenerateContentParameters, 'model'>,
-  timeoutMs = 12_000
+  timeoutMs = 6_500
 ): Promise<GenerateContentResponse> {
   const ai = new GoogleGenAI({ apiKey: envConfig.geminiApiKey });
   const candidates = Array.from(
-    new Set([envConfig.geminiModel, 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-flash-latest'])
+    new Set([
+      envConfig.geminiModel,
+      'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite',
+      'gemini-3.5-flash',
+    ])
   );
 
   let lastError: unknown;

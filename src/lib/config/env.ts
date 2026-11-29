@@ -24,7 +24,11 @@ export const envConfig = {
     return process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || undefined;
   },
   get geminiModel(): string {
-    return process.env.GEMINI_MODEL || 'gemini-3.7-flash';
+    const raw = process.env.GEMINI_MODEL;
+    if (!raw || raw === 'gemini-2.5-flash' || raw === 'gemini-3.7-flash') {
+      return 'gemini-flash-lite-latest';
+    }
+    return raw;
   },
   get googleClientId(): string | undefined {
     return process.env.GOOGLE_CLIENT_ID || undefined;
