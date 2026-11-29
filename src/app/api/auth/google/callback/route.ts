@@ -4,6 +4,7 @@ import {
   buildCookieOptions,
   encryptSecret,
   exchangeGoogleAuthCode,
+  getSafeAppOrigin,
   OAUTH_STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   signSessionPayload,
@@ -13,7 +14,7 @@ import { getMerchantWorkspace } from '@/lib/db/repository';
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const origin = `${url.protocol}//${url.host}`;
+  const origin = getSafeAppOrigin(request);
   const code = url.searchParams.get('code');
   const stateRaw = url.searchParams.get('state');
   const oauthError = url.searchParams.get('error');
@@ -67,8 +68,12 @@ export async function GET(request: Request) {
         : '/dashboard';
 
     const res = NextResponse.redirect(`${origin}${nextPath}`);
-    res.cookies.set(SESSION_COOKIE_NAME, signSessionPayload(sessionData), buildCookieOptions());
-    res.cookies.set(OAUTH_STATE_COOKIE_NAME, '', buildCookieOptions(0));
+    res.cookies.set(
+      SESSION_COOKIE_NAME,
+      signSessionPayload(sessionData),
+      buildCookieOptions(undefined, request)
+    );
+    res.cookies.set(OAUTH_STATE_COOKIE_NAME, '', buildCookieOptions(0, request));
     return res;
   } catch (err) {
     console.error('[Google OAuth callback error]', (err as Error).message);

@@ -91,22 +91,19 @@ export function VyapaarAssistant() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([
-    { id: 'welcome', role: 'assistant', content: WELCOME_MSG[language] },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([]);
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
+  const displayMessages: Message[] =
+    messages.length > 0
+      ? messages
+      : [{ id: 'welcome', role: 'assistant', content: WELCOME_MSG[language] }];
 
   useEffect(() => {
-    setMessages((prev) =>
-      prev.length === 1 && prev[0].id === 'welcome'
-        ? [{ id: 'welcome', role: 'assistant', content: WELCOME_MSG[language] }]
-        : prev
-    );
-  }, [language]);
-
-  useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    listEndRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
   }, [messages, open]);
 
   useEffect(() => {
@@ -122,17 +119,22 @@ export function VyapaarAssistant() {
     if (!trimmed || sending) return;
 
     const userMsg: Message = {
-      id: `u-${Date.now()}`,
+      id: `u-${crypto.randomUUID().slice(0, 8)}`,
       role: 'user',
       content: trimmed,
     };
 
-    const nextHistory = [...messages, userMsg]
+    const nextHistory = [...displayMessages, userMsg]
       .filter((m) => m.id !== 'welcome')
       .slice(-10)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => [
+      ...(prev.length > 0
+        ? prev
+        : [{ id: 'welcome', role: 'assistant' as const, content: WELCOME_MSG[language] }]),
+      userMsg,
+    ]);
     setInput('');
     setSending(true);
 
@@ -153,7 +155,7 @@ export function VyapaarAssistant() {
       };
 
       const replyMsg: Message = {
-        id: `a-${Date.now()}`,
+        id: `a-${crypto.randomUUID().slice(0, 8)}`,
         role: 'assistant',
         content: data.reply || data.error || 'Could not answer right now. Please try again.',
         aiPowered: data.aiPowered,
@@ -163,7 +165,7 @@ export function VyapaarAssistant() {
       setMessages((prev) => [
         ...prev,
         {
-          id: `err-${Date.now()}`,
+          id: `err-${crypto.randomUUID().slice(0, 8)}`,
           role: 'assistant',
           content: 'Network error contacting SmartVyapaar Assistant. Please retry.',
         },
@@ -189,7 +191,10 @@ export function VyapaarAssistant() {
           aria-label="Open SmartVyapaar AI Chat Assistant"
           className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-[#0B2545] to-[#15803D] hover:opacity-95 text-white px-5 py-3.5 shadow-xl border border-white/20 transition"
         >
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-300 animate-pulse" aria-hidden="true" />
+          <span
+            className="w-2.5 h-2.5 rounded-full bg-emerald-300 animate-pulse motion-reduce:animate-none"
+            aria-hidden="true"
+          />
           <MessageSquareText className="w-5 h-5 text-white" aria-hidden="true" />
           <span className="text-sm font-bold">{strings.askVyapaarAi}</span>
         </button>
@@ -225,7 +230,7 @@ export function VyapaarAssistant() {
           </div>
 
           <div aria-live="polite" className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-[#F4F7FB]">
-            {messages.map((m) => (
+            {displayMessages.map((m) => (
               <div
                 key={m.id}
                 className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}

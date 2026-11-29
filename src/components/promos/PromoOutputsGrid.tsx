@@ -35,12 +35,12 @@ export function PromoOutputsGrid({
             <button
               type="button"
               onClick={() => onCopy('wa', promo.whatsappMessage)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
             >
               {copiedKey === 'wa' ? (
-                <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                <Check className="w-3.5 h-3.5 text-[#15803D]" aria-hidden="true" />
               ) : (
-                <Copy className="w-3.5 h-3.5" />
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
               )}
               {copiedKey === 'wa' ? 'Copied' : 'Copy'}
             </button>
@@ -48,7 +48,7 @@ export function PromoOutputsGrid({
               href={whatsappShareUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#15803D]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#166534]"
             >
               <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
               Share via WhatsApp
@@ -89,9 +89,9 @@ export function PromoOutputsGrid({
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D] hover:underline"
               >
                 {copiedKey === block.key ? (
-                  <Check className="w-3.5 h-3.5" />
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
                 ) : (
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
                 {copiedKey === block.key ? 'Copied' : 'Copy'}
               </button>

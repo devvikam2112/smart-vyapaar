@@ -39,8 +39,11 @@ export async function POST(request: Request) {
   try {
     const bundle = await addCustomBundle(session.mode, session.id, parsed.data);
     return NextResponse.json({ bundle }, { status: 201 });
-  } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+  } catch {
+    return NextResponse.json(
+      { error: 'Select at least 2 valid products from your inventory to build a bundle.' },
+      { status: 400 }
+    );
   }
 }
 

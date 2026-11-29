@@ -8,8 +8,18 @@ import {
   toPublicSessionUser,
 } from '@/lib/auth/session';
 import { getMerchantWorkspace, resetDemoWorkspace } from '@/lib/db/repository';
+import { checkRateLimit, getClientIdentifier } from '@/lib/security/rateLimit';
 
 export async function POST(request: Request) {
+  const clientKey = `demo:${getClientIdentifier(request)}`;
+  const rate = checkRateLimit(clientKey, 15, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Too many demo session requests. Please wait a moment and try again.' },
+      { status: 429, headers: { 'Retry-After': String(rate.retryAfterSeconds) } }
+    );
+  }
+
   let reset = false;
   try {
     const body = (await request.json().catch(() => ({}))) as { reset?: boolean };
@@ -19,8 +29,7 @@ export async function POST(request: Request) {
   }
 
   const existing = await getServerSession();
-  const demoSession =
-    existing?.mode === 'demo' ? existing : createDemoSession();
+  const demoSession = existing?.mode === 'demo' ? existing : createDemoSession();
 
   if (reset) {
     await resetDemoWorkspace(demoSession.id);
@@ -33,6 +42,6 @@ export async function POST(request: Request) {
     ok: true,
     user: toPublicSessionUser(demoSession),
   });
-  res.cookies.set(SESSION_COOKIE_NAME, signed, buildCookieOptions());
+  res.cookies.set(SESSION_COOKIE_NAME, signed, buildCookieOptions(undefined, request));
   return res;
 }

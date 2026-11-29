@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AlertTriangle, MinusCircle, PlusCircle, ShoppingBag, X } from 'lucide-react';
+import { useFocusTrap } from '@/components/ui/useFocusTrap';
 import { UI_STRINGS } from '@/lib/i18n/labels';
 import type { InventoryItem, SupportedLanguage } from '@/lib/types/domain';
 
@@ -29,33 +30,20 @@ export function CounterSaleModal({
   onClose,
   onAdjusted,
 }: CounterSaleModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
   const strings = UI_STRINGS[language];
-  const [selectedId, setSelectedId] = useState('');
+  const [selectedId, setSelectedId] = useState(initialItemId || '');
   const [action, setAction] = useState<'sell' | 'restock'>(initialAction);
   const [amount, setAmount] = useState('1');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setAction(initialAction);
-    setSelectedId(initialItemId || items[0]?.id || '');
-    setAmount('1');
-    setError(null);
-  }, [open, initialItemId, initialAction, items]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  useFocusTrap(open, modalRef, onClose);
 
   if (!open) return null;
 
-  const selectedItem = items.find((i) => i.id === selectedId) ?? items[0];
+  const effectiveSelectedId = selectedId || initialItemId || items[0]?.id || '';
+  const selectedItem = items.find((i) => i.id === effectiveSelectedId) ?? items[0];
   const numericAmt = Math.max(0, Math.floor(Number(amount) || 0));
   const projectedQty = selectedItem
     ? action === 'sell'
@@ -118,7 +106,11 @@ export function CounterSaleModal({
       aria-modal="true"
       aria-labelledby="counter-sale-modal-title"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+      <div
+        ref={modalRef}
+        tabIndex={-1}
+        className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden"
+      >
         <div className="px-5 py-4 bg-[#0B2545] text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-emerald-400" aria-hidden="true" />
@@ -139,9 +131,10 @@ export function CounterSaleModal({
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <p className="text-xs text-slate-600">{strings.counterModalSubtitle}</p>
 
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1" role="group" aria-label="Stock action">
             <button
               type="button"
+              aria-pressed={action === 'sell'}
               onClick={() => {
                 setAction('sell');
                 setError(null);
@@ -155,6 +148,7 @@ export function CounterSaleModal({
             </button>
             <button
               type="button"
+              aria-pressed={action === 'restock'}
               onClick={() => {
                 setAction('restock');
                 setError(null);
@@ -183,7 +177,7 @@ export function CounterSaleModal({
             </label>
             <select
               id="counter-item-select"
-              value={selectedId}
+              value={effectiveSelectedId}
               onChange={(e) => {
                 setSelectedId(e.target.value);
                 setError(null);

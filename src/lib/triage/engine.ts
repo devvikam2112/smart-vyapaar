@@ -10,6 +10,9 @@ import type {
   TriageReport,
 } from '@/lib/types/domain';
 
+/**
+ * Computes the overstock ceiling for an SKU using its explicit maxThreshold or 5x safety floor (min 40).
+ */
 export function getOverstockThreshold(item: InventoryItem): number {
   if (typeof item.maxThreshold === 'number' && item.maxThreshold > 0) {
     return item.maxThreshold;
@@ -17,11 +20,15 @@ export function getOverstockThreshold(item: InventoryItem): number {
   return Math.max(item.minThreshold * 5, 40);
 }
 
+/**
+ * Classifies a single inventory item deterministically by expiry window, minimum threshold, and ceiling.
+ */
 export function classifyItemStatus(
   item: InventoryItem,
   referenceDate: Date = new Date()
 ): InventoryStatus {
-  const days = item.dateType === 'expiry' ? daysBetweenDates(item.expiryOrRestockDate, referenceDate) : null;
+  const days =
+    item.dateType === 'expiry' ? daysBetweenDates(item.expiryOrRestockDate, referenceDate) : null;
 
   if (days !== null && days < 0) return 'expired';
   if (days !== null && days <= 7) return 'near_expiry';
@@ -30,6 +37,9 @@ export function classifyItemStatus(
   return 'normal';
 }
 
+/**
+ * Computes accurate aggregate retail KPIs without double-counting items that are both expiring and low-stock.
+ */
 export function calculateDashboardMetrics(
   items: InventoryItem[],
   referenceDate: Date = new Date()
@@ -40,6 +50,7 @@ export function calculateDashboardMetrics(
   let expiredCount = 0;
   let lowStockCount = 0;
   let overstockCount = 0;
+  let healthyCount = 0;
   let clearanceOpportunityValue = 0;
   let restockRecommendedCount = 0;
 
@@ -60,9 +71,14 @@ export function calculateDashboardMetrics(
       clearanceOpportunityValue += itemValue * 0.4;
     }
 
-    if (item.quantity <= item.minThreshold) {
+    const isLow = item.quantity <= item.minThreshold;
+    if (isLow) {
       lowStockCount += 1;
       restockRecommendedCount += 1;
+    }
+
+    if (status === 'normal' && !isLow) {
+      healthyCount += 1;
     }
   }
 
@@ -70,6 +86,7 @@ export function calculateDashboardMetrics(
     totalProducts: items.length,
     totalQuantity,
     totalValuation: Math.round(totalValuation * 100) / 100,
+    healthyCount,
     expiringCount,
     expiredCount,
     lowStockCount,
@@ -119,7 +136,8 @@ function buildBundlePairs(
           !usedPairs.has([primary.id, other.id].sort().join('::'))
       ) ??
       candidateRight.find(
-        (other) => other.id !== primary.id && !usedPairs.has([primary.id, other.id].sort().join('::'))
+        (other) =>
+          other.id !== primary.id && !usedPairs.has([primary.id, other.id].sort().join('::'))
       );
 
     if (!partner) continue;
@@ -129,7 +147,10 @@ function buildBundlePairs(
 
     const originalTotal = Math.round((primary.unitPrice + partner.unitPrice) * 100) / 100;
     const discountPercent = clearanceIds.has(primary.id) ? 15 : 10;
-    const suggestedBundlePrice = Math.max(1, Math.round(originalTotal * (1 - discountPercent / 100)));
+    const suggestedBundlePrice = Math.max(
+      1,
+      Math.round(originalTotal * (1 - discountPercent / 100))
+    );
 
     bundles.push({
       id: `bundle-${primary.id}-${partner.id}`,
@@ -150,6 +171,10 @@ function buildBundlePairs(
   return bundles;
 }
 
+/**
+ * Classifies merchant inventory deterministically into three buckets:
+ * Urgent Clearance (near-expiry/overstock/slow-moving), Restock Alerts, and Smart Bundling combos.
+ */
 export function runDeterministicTriage(
   items: InventoryItem[],
   referenceDate: Date = new Date()
@@ -158,7 +183,10 @@ export function runDeterministicTriage(
   const restockAlerts: RestockRecommendation[] = [];
 
   for (const item of items) {
-    const days = item.dateType === 'expiry' ? daysBetweenDates(item.expiryOrRestockDate, referenceDate) : null;
+    const days =
+      item.dateType === 'expiry'
+        ? daysBetweenDates(item.expiryOrRestockDate, referenceDate)
+        : null;
     const overstockThreshold = getOverstockThreshold(item);
     const isOverstock = item.quantity >= overstockThreshold;
     const isNearExpiry = days !== null && days <= 14;
@@ -172,7 +200,9 @@ export function runDeterministicTriage(
       let priority: PriorityLevel = 'medium';
 
       if (days !== null && days < 0) {
-        reasons.push(`Expired ${Math.abs(days)} day(s) ago (${formatIndianDate(item.expiryOrRestockDate)}). Remove from shelf immediately.`);
+        reasons.push(
+          `Expired ${Math.abs(days)} day(s) ago (${formatIndianDate(item.expiryOrRestockDate)}). Remove from shelf immediately.`
+        );
         priority = 'critical';
       } else if (days !== null && days === 0) {
         reasons.push('Expires today — immediate same-day clearance required.');
@@ -181,22 +211,29 @@ export function runDeterministicTriage(
         reasons.push(`Expires in ${days} day(s) on ${formatIndianDate(item.expiryOrRestockDate)}.`);
         priority = 'critical';
       } else if (days !== null && days <= 7) {
-        reasons.push(`Approaching expiry in ${days} days (${formatIndianDate(item.expiryOrRestockDate)}).`);
+        reasons.push(
+          `Approaching expiry in ${days} days (${formatIndianDate(item.expiryOrRestockDate)}).`
+        );
         priority = 'high';
       } else if (days !== null && days <= 14) {
         reasons.push(`Short shelf window (${days} days remaining).`);
       }
 
       if (isOverstock) {
-        reasons.push(`Excess stock: ${item.quantity} units vs normal ceiling of ${overstockThreshold}.`);
+        reasons.push(
+          `Excess stock: ${item.quantity} units vs normal ceiling of ${overstockThreshold}.`
+        );
         if (priority === 'medium') priority = 'high';
       }
 
       if (isSlowMoving && item.dailySalesRate) {
-        reasons.push(`Slow sell-through (~${item.dailySalesRate}/day; ~${Math.round(item.quantity / item.dailySalesRate)} days of stock).`);
+        reasons.push(
+          `Slow sell-through (~${item.dailySalesRate}/day; ~${Math.round(item.quantity / item.dailySalesRate)} days of stock).`
+        );
       }
 
-      const suggestedDiscountPercent = days !== null && days < 0 ? 0 : getDiscountForUrgency(days, isOverstock);
+      const suggestedDiscountPercent =
+        days !== null && days < 0 ? 0 : getDiscountForUrgency(days, isOverstock);
       const discountedPrice =
         suggestedDiscountPercent > 0
           ? Math.round(item.unitPrice * (1 - suggestedDiscountPercent / 100) * 100) / 100
@@ -295,11 +332,19 @@ export function runDeterministicTriage(
 }
 
 export interface AnalyticsBreakdown {
-  categoryDistribution: Array<{ category: string; count: number; totalUnits: number; valuation: number }>;
+  categoryDistribution: Array<{
+    category: string;
+    count: number;
+    totalUnits: number;
+    valuation: number;
+  }>;
   expiryBuckets: Array<{ label: string; count: number; valuation: number }>;
   stockHealth: Array<{ status: string; count: number }>;
 }
 
+/**
+ * Aggregates category valuation, expiry windows, and stock health distributions for visual analytics.
+ */
 export function buildAnalyticsBreakdown(
   items: InventoryItem[],
   referenceDate: Date = new Date()
@@ -333,7 +378,8 @@ export function buildAnalyticsBreakdown(
     const status = classifyItemStatus(item, referenceDate);
     healthCounts[status] += 1;
 
-    const days = item.dateType === 'expiry' ? daysBetweenDates(item.expiryOrRestockDate, referenceDate) : null;
+    const days =
+      item.dateType === 'expiry' ? daysBetweenDates(item.expiryOrRestockDate, referenceDate) : null;
     let bucketKey = '30+ Days / Restock';
     if (days !== null) {
       if (days < 0) bucketKey = 'Expired';

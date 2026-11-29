@@ -9,8 +9,11 @@ import {
 import { buildAnalyticsBreakdown, calculateDashboardMetrics } from '@/lib/triage/engine';
 import {
   inventoryItemInputSchema,
+  MAX_BULK_TEXT_CHARS,
   parseStructuredInventoryText,
 } from '@/lib/validation/inventory';
+
+const MAX_BODY_BYTES = 120_000;
 
 export async function GET(request: Request) {
   const guard = await requireApiSession(request);
@@ -46,15 +49,35 @@ export async function POST(request: Request) {
   if ('errorResponse' in guard) return guard.errorResponse;
   const { session } = guard;
 
+  const contentLength = Number(request.headers.get('content-length') || '0');
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+    return NextResponse.json(
+      { error: 'Request payload is too large. Keep bulk imports under 150 rows.' },
+      { status: 413 }
+    );
+  }
+
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_BYTES) {
+      return NextResponse.json(
+        { error: 'Request payload is too large. Keep bulk imports under 150 rows.' },
+        { status: 413 }
+      );
+    }
+    body = JSON.parse(raw) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
-  // Bulk structured text / CSV paste mode
   if (typeof body.bulkText === 'string') {
+    if (body.bulkText.length > MAX_BULK_TEXT_CHARS) {
+      return NextResponse.json(
+        { error: 'Bulk paste exceeds 50,000 character limit. Split into smaller batches.' },
+        { status: 413 }
+      );
+    }
     const parsedBulk = parseStructuredInventoryText(body.bulkText);
     if (parsedBulk.validItems.length === 0) {
       return NextResponse.json(
@@ -66,12 +89,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const created = await addBulkInventoryItems(
-      session.mode,
-      session.id,
-      parsedBulk.validItems
-    );
-
+    const created = await addBulkInventoryItems(session.mode, session.id, parsedBulk.validItems);
     return NextResponse.json(
       {
         createdCount: created.length,
@@ -82,7 +100,6 @@ export async function POST(request: Request) {
     );
   }
 
-  // Single item mode
   const parsed = inventoryItemInputSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

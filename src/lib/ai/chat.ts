@@ -1,12 +1,13 @@
-import { envConfig, isGeminiConfigured } from '@/lib/config/env';
 import { generateGeminiWithFallback } from '@/lib/ai/client';
+import { CHAT_SYSTEM_INSTRUCTION } from '@/lib/ai/prompts';
+import { isGeminiConfigured } from '@/lib/config/env';
 import { formatIndianDate, formatIndianNumber, formatINR } from '@/lib/format/indian';
+import { sanitizeForPrompt, sanitizeText } from '@/lib/security/sanitize';
 import {
   buildAnalyticsBreakdown,
   calculateDashboardMetrics,
   runDeterministicTriage,
 } from '@/lib/triage/engine';
-import { sanitizeText } from '@/lib/validation/inventory';
 import type {
   CustomBundle,
   InventoryItem,
@@ -54,7 +55,7 @@ const OFF_TOPIC_OR_INAPPROPRIATE =
   /\b(sex|porn|nude|xxx|fuck|shit|bitch|asshole|drugs|weapon|bomb|kill|murder|casino|betting|crypto|bitcoin|movie|cricket|politics|girlfriend|boyfriend|joke|poem)\b/i;
 
 const RETAIL_DOMAIN_KEYWORDS =
-  /(stock|inventory|item|product|price|cost|mrp|expir|restock|low|short|order|reorder|bundle|combo|promo|offer|discount|whatsapp|poster|sheet|csv|gst|gstin|pan|tax|shop|store|profit|margin|sale|sell|boost|increase|reduce|waste|weekend|strategy|plan|compare|advice|tip|recommend|category|dairy|snack|beverage|staple|bakery|milk|bread|salt|oil|tea|maggi|surf|bhujia|juice|parle|value|worth|total|summary|health|expensive|cheap|highest|lowest|list|all|help|how|why|what|which|konse|kaun|kya|kitna|batao|dikhao|maal|dukaan|sasta|mahanga|कैसे|स्टॉक|एक्सपायर|कीमत|दाम|बंडल|कॉम्बो|प्रमोशन|व्हाट्सएप|दुकान|कुल|कितना|रीस्टॉक|कम|ऑर्डर|प्रोडक्ट|उत्पादन|किती|एकूण|दर|दिनांक|माल|कमी|सूट)/i;
+  /(stock|inventory|item|product|price|cost|mrp|expir|restock|low|short|order|reorder|bundle|combo|promo|offer|discount|whatsapp|poster|sheet|csv|gst|gstin|pan|tax|shop|store|profit|margin|sale|sell|boost|increase|reduce|waste|weekend|strategy|plan|compare|advice|tip|recommend|category|dairy|snack|beverage|staple|bakery|milk|bread|salt|oil|tea|maggi|surf|bhujia|juice|parle|value|worth|total|summary|health|expensive|cheap|highest|lowest|list|all|help|how|why|what|which|konse|kaun|kya|kitna|batao|dikhao|maal|dukaan|sasta|mahanga|कैसे|स्टॉक|एक्सपायर|कीमत|दाम|बंडल|कॉम्बो|प्रमोशन|व्हाट्सएप|दुकान|कुल|कितना|रीस्टॉक|कम|ऑर्डर|प्रोडक्ट|उत्पादन|किती|एकूण|दर|दिनांक|माल|कमी|सूट|विक्री)/i;
 
 function buildOutOfScopeReply(lang: SupportedLanguage): string {
   if (lang === 'hi') {
@@ -75,8 +76,8 @@ function findMatchedItems(query: string, items: InventoryItem[]): InventoryItem[
 }
 
 /**
- * Natural, ChatGPT/Gemini-style structured retail advisor backed by live inventory,
- * multi-turn follow-up resolution, and deterministic triage math.
+ * Generates localized EN/HI/MR answers backed deterministically by live inventory,
+ * triage rules, and recent conversation follow-ups.
  */
 export function answerShopQuestionLocally(params: {
   question: string;
@@ -93,8 +94,11 @@ export function answerShopQuestionLocally(params: {
     return buildOutOfScopeReply(language);
   }
 
-  // Greetings
-  if (/^(hi|hello|hey|namaste|namaskar|hola|good morning|good evening|नमस्ते|नमस्कार)[!.\s]*$/i.test(q)) {
+  if (
+    /^(hi|hello|hey|namaste|namaskar|hola|good morning|good evening|नमस्ते|नमस्कार)[!.\s]*$/i.test(
+      q
+    )
+  ) {
     if (language === 'hi') {
       return `नमस्ते! मैं **${profile.businessName}** का SmartVyapaar AI सहायक हूँ।\n\nअभी आपके पास **${items.length} प्रोडक्ट** ट्रैक हो रहे हैं। आप मुझसे पूछ सकते हैं:\n• कौन से सामान जल्दी एक्सपायर हो रहे हैं\n• रीस्टॉक के लिए क्या ऑर्डर करना है\n• बिक्री बढ़ाने के लिए कॉम्बो और WhatsApp प्लान`;
     }
@@ -104,7 +108,6 @@ export function answerShopQuestionLocally(params: {
     return `Namaste! I am your **SmartVyapaar AI Advisor** for **${profile.businessName}**.\n\nI have live access to all **${items.length} products** in your register. Ask me anything like:\n• *"Which items need urgent clearance today?"*\n• *"Give me a weekend plan to boost sales"*\n• *"How much Amul Milk is left and what discount fits?"*`;
   }
 
-  // Thanks / Closing
   if (/^(thanks|thank you|thx|ok|okay|great|cool|awesome|धन्यवाद|शुक्रिया)[!.\s]*$/i.test(q)) {
     return language === 'hi'
       ? 'आपका स्वागत है! जब भी स्टॉक, डिस्काउंट या कॉम्बो प्लानिंग में मदद चाहिए, बेझिझक पूछें।'
@@ -117,7 +120,6 @@ export function answerShopQuestionLocally(params: {
   const triage = runDeterministicTriage(items);
   const analytics = buildAnalyticsBreakdown(items);
 
-  // Resolve pronoun follow-ups ("it", "this item", "that", "iska", "uspar") from recent chat turns
   let matchedItems = findMatchedItems(q, items);
   if (
     matchedItems.length === 0 &&
@@ -131,7 +133,6 @@ export function answerShopQuestionLocally(params: {
     matchedItems = findMatchedItems(recentCombined, items).slice(0, 2);
   }
 
-  // 1. Specific Product Deep-Dive
   if (matchedItems.length > 0 && !/(all|summary|total|everything|sab|सगळे|सभी)/i.test(q)) {
     const sections = matchedItems.slice(0, 3).map((item) => {
       const value = formatINR(item.quantity * item.unitPrice);
@@ -164,11 +165,21 @@ export function answerShopQuestionLocally(params: {
       return `**${item.name}** (${item.category})\n• Stock on Hand: **${item.quantity} units** (Min threshold: ${item.minThreshold})\n• Unit Price: **${formatINR(item.unitPrice)}** | Total Value: **${value}**\n• ${item.dateType === 'expiry' ? 'Expiry Date' : 'Restock Date'}: **${formatIndianDate(item.expiryOrRestockDate)}**\n• ${recommendation}`;
     });
 
-    return `${sections.join('\n\n')}\n\nWant me to suggest a bundle deal or discount strategy for this item?`;
+    const footer =
+      language === 'hi'
+        ? 'क्या मैं इस प्रोडक्ट के लिए कॉम्बो डील या डिस्काउंट रणनीति सुझाऊँ?'
+        : language === 'mr'
+          ? 'या उत्पादनासाठी कॉम्बो डील किंवा सवलत योजना सुचवू का?'
+          : 'Want me to suggest a bundle deal or discount strategy for this item?';
+
+    return `${sections.join('\n\n')}\n\n${footer}`;
   }
 
-  // 2. Sales Strategy / Action Plan / Reduce Waste ("how to boost sales", "plan for today")
-  if (/(boost|increase|strategy|plan|reduce|waste|weekend|grow|advice|tip|what should i do)/i.test(q)) {
+  if (
+    /(boost|increase|strategy|plan|reduce|waste|weekend|grow|advice|tip|what should i do|प्लान|प्लॅन|विक्री|बिक्री)/i.test(
+      q
+    )
+  ) {
     const topClr = triage.urgentClearance[0];
     const topRst = triage.restockAlerts[0];
     const topBundle = triage.smartBundling[0];
@@ -180,12 +191,28 @@ export function answerShopQuestionLocally(params: {
           : 'अभी कोई एक्सपायरी जोखिम नहीं है।'
       }\n2. **स्टॉकआउट रोकें:** ${
         topRst
-          ? `**${topRst.itemName}** (सिर्फ ${topRst.currentQuantity} बचा) और ${triage.restockAlerts.length - 1} अन्य कम स्टॉक आइटम का सप्लायर ऑर्डर आज ही भेजें।`
+          ? `**${topRst.itemName}** (सिर्फ ${topRst.currentQuantity} बचा) और ${Math.max(0, triage.restockAlerts.length - 1)} अन्य कम स्टॉक आइटम का सप्लायर ऑर्डर आज ही भेजें।`
           : 'सभी जरूरी सामान पर्याप्त मात्रा में हैं।'
       }\n3. **औसत बिल बढ़ाएं:** ${
         topBundle
           ? `**"${topBundle.title}"** को **${formatINR(topBundle.suggestedBundlePrice)}** में काउंटर पर प्रमोट करें और Promo Studio से Google Maps लिंक के साथ WhatsApp पर भेजें।`
           : '2+ प्रोडक्ट मिलाकर अपना कॉम्बो बनाएं।'
+      }`;
+    }
+
+    if (language === 'mr') {
+      return `**${profile.businessName} साठी आजचा 3-टप्प्यांचा बिझनेस अ‍ॅक्शन प्लॅन:**\n\n1. **तातडीची रोख वसुली (~${formatINR(metrics.clearanceOpportunityValue, true)}):** ${
+        topClr
+          ? `**${topClr.itemName}** वर **${topClr.suggestedDiscountPercent}% सूट** (${formatINR(topClr.discountedPrice)}) देऊन बिलिंग काउंटरवर ठेवा.`
+          : 'सध्या कोणतीही तातडीची एक्सपायरी जोखीम नाही.'
+      }\n2. **स्टॉकआउट टाळा:** ${
+        topRst
+          ? `**${topRst.itemName}** (फक्त ${topRst.currentQuantity} शिल्लक) साठी **+${topRst.recommendedReorderQty} युनिट्स** आजच मागवा.`
+          : 'सर्व आवश्यक वस्तू सुरक्षित पातळीवर आहेत.'
+      }\n3. **सरासरी बिल वाढवा:** ${
+        topBundle
+          ? `**"${topBundle.title}"** फक्त **${formatINR(topBundle.suggestedBundlePrice)}** मध्ये WhatsApp व काउंटर पोस्टरवरून प्रमोट करा.`
+          : '2+ उत्पादनांचा स्वतःचा कॉम्बो तयार करा.'
       }`;
     }
 
@@ -204,15 +231,24 @@ export function answerShopQuestionLocally(params: {
     }`;
   }
 
-  // 3. Category Comparison / Breakdown
   const categories = Array.from(new Set(items.map((i) => i.category)));
   const matchedCats = categories.filter((c) => q.includes(c.toLowerCase().split('&')[0].trim()));
   if (matchedCats.length >= 2 || /(compare|top categor|breakdown|category wise)/i.test(q)) {
-    const topCats = analytics.categoryDistribution.slice(0, 5).map(
-      (c, idx) =>
-        `${idx + 1}. **${c.category}** — **${formatINR(c.valuation, true)}** (${c.count} SKU, ${c.totalUnits} units)`
-    );
-    return `Here is how your inventory value is distributed across categories at **${profile.businessName}**:\n\n${topCats.join('\n')}\n\n**Insight:** **${analytics.categoryDistribution[0]?.category || 'Top category'}** holds your highest working capital (**${formatINR(analytics.categoryDistribution[0]?.valuation ?? 0, true)}**).`;
+    const topCats = analytics.categoryDistribution
+      .slice(0, 5)
+      .map(
+        (c, idx) =>
+          `${idx + 1}. **${c.category}** — **${formatINR(c.valuation, true)}** (${c.count} SKU, ${c.totalUnits} units)`
+      );
+    const topName = analytics.categoryDistribution[0]?.category || 'Top category';
+    const topVal = formatINR(analytics.categoryDistribution[0]?.valuation ?? 0, true);
+    if (language === 'hi') {
+      return `**${profile.businessName}** की श्रेणियों के अनुसार स्टॉक मूल्य:\n\n${topCats.join('\n')}\n\n**निष्कर्ष:** **${topName}** में सबसे ज़्यादा पूंजी (**${topVal}**) लगी है।`;
+    }
+    if (language === 'mr') {
+      return `**${profile.businessName}** मधील वर्गवारीनुसार स्टॉक मूल्य:\n\n${topCats.join('\n')}\n\n**निरीक्षण:** **${topName}** मध्ये सर्वाधिक भांडवल (**${topVal}**) गुंतलेले आहे.`;
+    }
+    return `Here is how your inventory value is distributed across categories at **${profile.businessName}**:\n\n${topCats.join('\n')}\n\n**Insight:** **${topName}** holds your highest working capital (**${topVal}**).`;
   }
 
   if (matchedCats.length === 1) {
@@ -220,29 +256,57 @@ export function answerShopQuestionLocally(params: {
     const catItems = items.filter((i) => i.category === cat);
     const catVal = catItems.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
     const list = catItems
-      .map((i) => `• **${i.name}** — ${i.quantity} units @ ${formatINR(i.unitPrice)} (${formatIndianDate(i.expiryOrRestockDate)})`)
+      .map(
+        (i) =>
+          `• **${i.name}** — ${i.quantity} @ ${formatINR(i.unitPrice)} (${formatIndianDate(i.expiryOrRestockDate)})`
+      )
       .join('\n');
+    if (language === 'hi') {
+      return `**${cat}** श्रेणी में **${catItems.length} आइटम** (कुल मूल्य **${formatINR(catVal)}**):\n\n${list}`;
+    }
+    if (language === 'mr') {
+      return `**${cat}** विभागात **${catItems.length} उत्पादने** (एकूण मूल्य **${formatINR(catVal)}**):\n\n${list}`;
+    }
     return `Your **${cat}** category holds **${catItems.length} SKU(s)** worth **${formatINR(catVal)}**:\n\n${list}`;
   }
 
-  // 4. Most expensive / cheapest / highest stock item
-  if (/(expensive|costliest|highest price|cheapest|lowest price|most stock|highest qty)/i.test(q) && items.length > 0) {
+  if (
+    /(expensive|costliest|highest price|cheapest|lowest price|most stock|highest qty|sasta|mahanga)/i.test(
+      q
+    ) &&
+    items.length > 0
+  ) {
     const byPriceDesc = [...items].sort((a, b) => b.unitPrice - a.unitPrice);
     const byQtyDesc = [...items].sort((a, b) => b.quantity - a.quantity);
-    if (/cheap|lowest price/i.test(q)) {
+    if (/cheap|lowest price|sasta/i.test(q)) {
       const item = byPriceDesc[byPriceDesc.length - 1];
-      return `Your most affordable SKU is **${item.name}** at **${formatINR(item.unitPrice)}/unit** (${item.quantity} units in stock) — great as a low-cost add-on at checkout.`;
+      return language === 'hi'
+        ? `सबसे किफायती आइटम **${item.name}** (**${formatINR(item.unitPrice)}**) है — ${item.quantity} यूनिट स्टॉक में उपलब्ध।`
+        : language === 'mr'
+          ? `सर्वात स्वस्त उत्पादन **${item.name}** (**${formatINR(item.unitPrice)}**) आहे — ${item.quantity} युनिट्स शिल्लक.`
+          : `Your most affordable SKU is **${item.name}** at **${formatINR(item.unitPrice)}/unit** (${item.quantity} units in stock) — great as a low-cost add-on at checkout.`;
     }
     if (/most stock|highest qty/i.test(q)) {
       const item = byQtyDesc[0];
-      return `Your highest-volume SKU is **${item.name}** with **${item.quantity} units** (total shelf value **${formatINR(item.quantity * item.unitPrice)}**). Consider pairing it in a Smart Bundle to speed up turnover.`;
+      return language === 'hi'
+        ? `सबसे अधिक स्टॉक **${item.name}** (**${item.quantity} यूनिट**, मूल्य **${formatINR(item.quantity * item.unitPrice)}**) का है।`
+        : language === 'mr'
+          ? `सर्वाधिक स्टॉक **${item.name}** (**${item.quantity} युनिट्स**, मूल्य **${formatINR(item.quantity * item.unitPrice)}**) आहे.`
+          : `Your highest-volume SKU is **${item.name}** with **${item.quantity} units** (total shelf value **${formatINR(item.quantity * item.unitPrice)}**). Consider pairing it in a Smart Bundle to speed up turnover.`;
     }
     const top = byPriceDesc[0];
-    return `Your highest-priced SKU is **${top.name}** at **${formatINR(top.unitPrice)}/unit** (${top.quantity} units on hand, total **${formatINR(top.quantity * top.unitPrice)}**).`;
+    return language === 'hi'
+      ? `सबसे महंगा आइटम **${top.name}** (**${formatINR(top.unitPrice)}/यूनिट**) है — ${top.quantity} यूनिट उपलब्ध।`
+      : language === 'mr'
+        ? `सर्वात महाग उत्पादन **${top.name}** (**${formatINR(top.unitPrice)}/युनिट**) आहे — ${top.quantity} युनिट्स शिल्लक.`
+        : `Your highest-priced SKU is **${top.name}** at **${formatINR(top.unitPrice)}/unit** (${top.quantity} units on hand, total **${formatINR(top.quantity * top.unitPrice)}**).`;
   }
 
-  // 5. Expiry / Clearance / Overstock
-  if (/(expir|clear|old|excess|overstock|discount|kharab|एक्सपायर|क्लीयर|एक्सपायरी|सूट|छूट)/i.test(q)) {
+  if (
+    /(expir|clear|old|excess|overstock|discount|kharab|एक्सपायर|क्लीयर|एक्सपायरी|सूट|छूट)/i.test(
+      q
+    )
+  ) {
     if (triage.urgentClearance.length === 0) {
       return language === 'hi'
         ? 'बढ़िया! अभी आपकी दुकान में कोई भी प्रोडक्ट एक्सपायरी या ओवरस्टॉक जोखिम में नहीं है।'
@@ -257,7 +321,7 @@ export function answerShopQuestionLocally(params: {
             ? 'expired/today'
             : `${c.daysUntilExpiry}d left`
           : 'overstocked';
-      return `• **${c.itemName}** (${c.quantity} units, ${daysTxt}) → Suggest **${c.suggestedDiscountPercent}% OFF** (${formatINR(c.discountedPrice)}), est. recovery **${formatINR(c.estimatedRecoveryValue, true)}**`;
+      return `• **${c.itemName}** (${c.quantity} units, ${daysTxt}) → **${c.suggestedDiscountPercent}% OFF** (${formatINR(c.discountedPrice)}), est. recovery **${formatINR(c.estimatedRecoveryValue, true)}**`;
     });
     const lead =
       language === 'hi'
@@ -265,10 +329,9 @@ export function answerShopQuestionLocally(params: {
         : language === 'mr'
           ? `सध्या **${triage.urgentClearance.length} उत्पादनांवर** तात्काळ क्लिअरन्स आवश्यक आहे:`
           : `You have **${triage.urgentClearance.length} item(s)** needing clearance attention right now:`;
-    return `${lead}\n\n${top.join('\n')}\n\nTip: Pick any of these in **Promo Studio** to generate a ready-to-send WhatsApp offer & counter poster in 1 click.`;
+    return `${lead}\n\n${top.join('\n')}`;
   }
 
-  // 6. Restock / Low stock
   if (/(restock|low|short|empty|order|buy|reorder|supplier|khatam|kam|रीस्टॉक|कम|ऑर्डर|कमी|मागवा)/i.test(q)) {
     if (triage.restockAlerts.length === 0) {
       return language === 'hi'
@@ -280,7 +343,7 @@ export function answerShopQuestionLocally(params: {
     const totalCost = triage.restockAlerts.reduce((s, r) => s + r.estimatedCost, 0);
     const list = triage.restockAlerts.map(
       (r) =>
-        `• **${r.itemName}**: only **${r.currentQuantity} left** (min ${r.minThreshold}) → Reorder **+${r.recommendedReorderQty} units** (~${formatINR(r.estimatedCost)})`
+        `• **${r.itemName}**: **${r.currentQuantity} left** (min ${r.minThreshold}) → +${r.recommendedReorderQty} (~${formatINR(r.estimatedCost)})`
     );
     if (language === 'hi') {
       return `**${triage.restockAlerts.length} आइटम** कम बचे हैं (कुल अनुमानित बजट: **${formatINR(totalCost)}**):\n\n${list.join('\n')}`;
@@ -291,11 +354,16 @@ export function answerShopQuestionLocally(params: {
     return `**${triage.restockAlerts.length} SKU(s)** are running critically low (total estimated reorder budget: **${formatINR(totalCost)}**):\n\n${list.join('\n')}`;
   }
 
-  // 7. Bundle / Promo / WhatsApp / Poster
   if (/(bundle|combo|promo|whatsapp|sale|offer|marketing|poster|बंडल|कॉम्बो|प्रमोशन|व्हाट्सएप)/i.test(q)) {
     const allCombos = [
-      ...customBundles.map((b) => `• **${b.title}** *(Your Custom Bundle)* — **${formatINR(b.bundlePrice)}** (${b.discountPercent}% OFF)`),
-      ...triage.smartBundling.map((b) => `• **${b.title}** — **${formatINR(b.suggestedBundlePrice)}** (${b.discountPercent}% OFF) — ${b.potentialBenefit}`),
+      ...customBundles.map(
+        (b) =>
+          `• **${b.title}** *(Custom)* — **${formatINR(b.bundlePrice)}** (${b.discountPercent}% OFF)`
+      ),
+      ...triage.smartBundling.map(
+        (b) =>
+          `• **${b.title}** — **${formatINR(b.suggestedBundlePrice)}** (${b.discountPercent}% OFF) — ${b.potentialBenefit}`
+      ),
     ];
     const comboText =
       allCombos.length > 0
@@ -311,7 +379,6 @@ export function answerShopQuestionLocally(params: {
     return `Here are your highest-converting bundle ideas at **${profile.businessName}**:\n\n${comboText}\n\nOpen **Promo Studio** to customize the discount, switch between English/हिन्दी/मराठी, attach your Google Maps store link, and download a Counter Poster PNG!`;
   }
 
-  // 8. Valuation / Summary / Health / List all
   if (/(value|worth|total|how much|summary|health|overview|status|list|all|कितना|कुल|एकूण|स्थिति)/i.test(q)) {
     if (language === 'hi') {
       return `**${profile.businessName}** का लाइव बिज़नेस सारांश:\n• कुल प्रोडक्ट: **${metrics.totalProducts}** (${formatIndianNumber(metrics.totalQuantity)} यूनिट)\n• कुल स्टॉक मूल्य: **${formatINR(metrics.totalValuation)}**\n• क्लीयरेंस अवसर: **${triage.urgentClearance.length} आइटम** (~${formatINR(metrics.clearanceOpportunityValue, true)} रिकवरी)\n• रीस्टॉक अलर्ट: **${metrics.lowStockCount} आइटम**`;
@@ -322,26 +389,36 @@ export function answerShopQuestionLocally(params: {
     return `Here is the live store snapshot for **${profile.businessName}** (${profile.shopLocation}):\n\n• **Total SKUs:** ${metrics.totalProducts} (${formatIndianNumber(metrics.totalQuantity)} total units)\n• **Total Inventory Valuation:** ${formatINR(metrics.totalValuation)}\n• **Urgent Clearance:** ${triage.urgentClearance.length} item(s) (est. recovery **${formatINR(metrics.clearanceOpportunityValue, true)}**)\n• **Restock Alerts:** ${metrics.lowStockCount} item(s) below threshold`;
   }
 
-  // 9. GST / PAN / Sheets / CSV help
   if (/(gst|gstin|pan|tax|verify|sheet|csv|export|import|scan)/i.test(q)) {
-    const statusText = profile.taxIdVerified
-      ? `Verified (${profile.gstin ? `GSTIN ${profile.gstin}` : `PAN ${profile.pan}`})`
-      : 'Not yet verified';
-    return `**Store Compliance & Tools:**\n• **Tax ID Status:** ${statusText} (verify or update anytime in **Store & Services**)\n• **Inventory Tools:** Use **Inventory** to add items, paste bulk rows, scan bills/labels, download formula-safe CSVs, or export to Google Sheets.`;
+    const verified = profile.taxIdVerified
+      ? profile.gstin
+        ? `GSTIN ${profile.gstin}`
+        : `PAN ${profile.pan}`
+      : null;
+    if (language === 'hi') {
+      return `**स्टोर अनुपालन एवं टूल्स:**\n• **टैक्स आईडी:** ${verified ? `सत्यापित (${verified})` : 'अभी सत्यापित नहीं'}\n• **इन्वेंटरी टूल्स:** आइटम जोड़ें, बल्क पेस्ट करें, बिल स्कैन करें या सुरक्षित CSV / Google Sheets में एक्सपोर्ट करें।`;
+    }
+    if (language === 'mr') {
+      return `**स्टोअर कर व साधने:**\n• **टॅक्स आयडी:** ${verified ? `सत्यापित (${verified})` : 'अद्याप सत्यापित नाही'}\n• **इन्व्हेंटरी साधने:** उत्पादने जोडा, बल्क पेस्ट करा, बिल स्कॅन करा किंवा सुरक्षित CSV / Google Sheets वर एक्सपोर्ट करा.`;
+    }
+    return `**Store Compliance & Tools:**\n• **Tax ID Status:** ${verified ? `Verified (${verified})` : 'Not yet verified'} (verify or update anytime in **Store & Services**)\n• **Inventory Tools:** Use **Inventory** to add items, paste bulk rows, scan bills/labels, download formula-safe CSVs, or export to Google Sheets.`;
   }
 
-  // 10. Non-retail / off-topic guard
   if (!RETAIL_DOMAIN_KEYWORDS.test(q)) {
     return buildOutOfScopeReply(language);
   }
 
   return language === 'hi'
-    ? `**${profile.businessName}** में अभी **${metrics.totalProducts} प्रोडक्ट** (${formatINR(metrics.totalValuation)}) ट्रैक हो रहे हैं — ${triage.urgentClearance.length} क्लीयरेंस और ${triage.restockAlerts.length} रीस्टॉक अलर्ट सक्रिय हैं। आप किस प्रोडक्ट या श्रेणी के बारे में विस्तार से जानना चाहेंगे?`
+    ? `**${profile.businessName}** में अभी **${metrics.totalProducts} प्रोडक्ट** (${formatINR(metrics.totalValuation)}) ट्रैक हो रहे हैं — ${triage.urgentClearance.length} क्लीयरेंस और ${triage.restockAlerts.length} रीस्टॉक अलर्ट सक्रिय हैं। आप किस प्रोडक्ट या श्रेणी के बारे में जानना चाहेंगे?`
     : language === 'mr'
-      ? `**${profile.businessName}** मध्ये सध्या **${metrics.totalProducts} उत्पादने** (${formatINR(metrics.totalValuation)}) ट्रॅक होत आहेत. कोणत्या उत्पादनाची किंवा वर्गाची माहिती हवी आहे?`
+      ? `**${profile.businessName}** मध्ये सध्या **${metrics.totalProducts} उत्पादने** (${formatINR(metrics.totalValuation)}) ट्रॅक होत आहेत. कोणत्या उत्पादनाची माहिती हवी आहे?`
       : `I'm tracking **${metrics.totalProducts} SKUs** worth **${formatINR(metrics.totalValuation)}** for **${profile.businessName}** (${triage.urgentClearance.length} clearance alerts, ${triage.restockAlerts.length} restock alerts). Could you share which product, category, or sales goal you'd like me to analyze?`;
 }
 
+/**
+ * Answers merchant questions using structured Gemini turns separated from store JSON data,
+ * falling back cleanly to deterministic localized advisor answers when unavailable.
+ */
 export async function generateVyapaarChatReply(params: {
   message: string;
   history: ChatMessageTurn[];
@@ -383,19 +460,19 @@ export async function generateVyapaarChatReply(params: {
         ? 'Reply naturally in Hindi (Devanagari script) with ₹ INR amounts.'
         : language === 'mr'
           ? 'Reply naturally in Marathi (Devanagari script) with ₹ INR amounts.'
-          : 'Reply clearly and conversationally in English tailored for an Indian retail shopkeeper with ₹ INR amounts.';
+          : 'Reply clearly and conversationally in English for an Indian retail shopkeeper with ₹ INR amounts.';
 
     const storeContext = {
-      businessName: profile.businessName,
+      businessName: sanitizeForPrompt(profile.businessName, 80),
       category: profile.businessCategory,
-      location: profile.shopLocation,
+      location: sanitizeForPrompt(profile.shopLocation, 80),
       metrics,
       urgentClearance: triage.urgentClearance.slice(0, 10),
       restockAlerts: triage.restockAlerts.slice(0, 10),
       bundles: [...customBundles, ...triage.smartBundling.slice(0, 4)],
       inventory: items.slice(0, 40).map((i) => ({
-        name: i.name,
-        category: i.category,
+        name: sanitizeForPrompt(i.name, 80),
+        category: sanitizeForPrompt(i.category, 40),
         qty: i.quantity,
         unitPrice: i.unitPrice,
         date: i.expiryOrRestockDate,
@@ -404,25 +481,34 @@ export async function generateVyapaarChatReply(params: {
       })),
     };
 
-    const recentHistory = history
-      .slice(-8)
-      .map((h) => `${h.role === 'user' ? 'Shopkeeper' : 'Assistant'}: ${sanitizeText(h.content, 500)}`)
-      .join('\n');
-
-    const prompt = [
-      `You are SmartVyapaar AI, a helpful, natural-sounding retail business advisor (like Gemini / ChatGPT) strictly for Indian shopkeepers.`,
-      `SAFETY & SCOPE GUARDRAIL: Only answer questions relevant to retail inventory, expiry/stock triage, pricing, bundling, GST/PAN, sales strategy, or hyperlocal marketing. If the user sends anything off-topic, nonsensical, or inappropriate, politely decline and redirect without repeating inappropriate words.`,
-      langInstruction,
-      `Use ONLY the live store data below for numbers/products. Format replies cleanly using short paragraphs, **bold** highlights, and bullet points.`,
-      `Live Store Context: ${JSON.stringify(storeContext)}`,
-      recentHistory ? `Conversation history:\n${recentHistory}` : '',
-      `Shopkeeper: ${sanitizeText(message, 500)}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    const structuredContents = [
+      {
+        role: 'user' as const,
+        parts: [
+          {
+            text: `${langInstruction}\n<store_context>\n${JSON.stringify(storeContext)}\n</store_context>`,
+          },
+        ],
+      },
+      {
+        role: 'model' as const,
+        parts: [{ text: 'Understood. I will ground all numbers and advice in the live store context.' }],
+      },
+      ...history.slice(-8).map((turn) => ({
+        role: (turn.role === 'user' ? 'user' : 'model') as 'user' | 'model',
+        parts: [{ text: sanitizeForPrompt(turn.content, 500) }],
+      })),
+      {
+        role: 'user' as const,
+        parts: [{ text: sanitizeForPrompt(message, 500) }],
+      },
+    ];
 
     const response = await generateGeminiWithFallback({
-      contents: prompt,
+      contents: structuredContents,
+      config: {
+        systemInstruction: CHAT_SYSTEM_INSTRUCTION,
+      },
     });
 
     const text = response.text?.trim();

@@ -69,7 +69,11 @@ export function BulkImportPanel({
       </form>
 
       {bulkStatus && (
-        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-2">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-2"
+        >
           <p className="font-semibold text-slate-900">{bulkStatus.message}</p>
           {bulkStatus.errors && bulkStatus.errors.length > 0 && (
             <ul className="space-y-1 text-red-700">

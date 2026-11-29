@@ -6,7 +6,7 @@ import type { SessionUser } from '@/lib/types/domain';
 
 export const SESSION_COOKIE_NAME = 'sv_session';
 export const OAUTH_STATE_COOKIE_NAME = 'sv_oauth_state';
-const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
+const SESSION_TTL_SECONDS = 60 * 60 * 12;
 
 export interface InternalSessionData {
   id: string;
@@ -27,19 +27,30 @@ export interface GoogleTokenBundle {
   scope?: string;
 }
 
-function deriveKey(purpose: string): Buffer {
-  return crypto.createHash('sha256').update(`${envConfig.sessionSecret}:${purpose}`).digest();
+function deriveKey(purpose: string): Uint8Array {
+  return new Uint8Array(
+    crypto.createHash('sha256').update(`${envConfig.sessionSecret}:${purpose}`).digest()
+  );
 }
 
+/**
+ * Encrypts sensitive OAuth tokens at rest using AES-256-GCM before cookie signing.
+ */
 export function encryptSecret(plaintext: string): string {
   const key = deriveKey('token-encryption');
-  const iv = crypto.randomBytes(12);
+  const iv = new Uint8Array(crypto.randomBytes(12));
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const encrypted = Buffer.concat([
+    new Uint8Array(cipher.update(plaintext, 'utf8')),
+    new Uint8Array(cipher.final()),
+  ]);
   const tag = cipher.getAuthTag();
-  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+  return `${Buffer.from(iv).toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
 }
 
+/**
+ * Decrypts AES-256-GCM encrypted token payloads; returns null on tampering.
+ */
 export function decryptSecret(token: string): string | null {
   try {
     const [ivB64, tagB64, dataB64] = token.split('.');
@@ -48,12 +59,12 @@ export function decryptSecret(token: string): string | null {
     const decipher = crypto.createDecipheriv(
       'aes-256-gcm',
       key,
-      Buffer.from(ivB64, 'base64url')
+      new Uint8Array(Buffer.from(ivB64, 'base64url'))
     );
-    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    decipher.setAuthTag(new Uint8Array(Buffer.from(tagB64, 'base64url')));
     const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataB64, 'base64url')),
-      decipher.final(),
+      new Uint8Array(decipher.update(new Uint8Array(Buffer.from(dataB64, 'base64url')))),
+      new Uint8Array(decipher.final()),
     ]);
     return decrypted.toString('utf8');
   } catch {
@@ -61,6 +72,9 @@ export function decryptSecret(token: string): string | null {
   }
 }
 
+/**
+ * Signs session metadata with HMAC-SHA256.
+ */
 export function signSessionPayload(payload: InternalSessionData): string {
   const data = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
@@ -70,7 +84,12 @@ export function signSessionPayload(payload: InternalSessionData): string {
   return `${data}.${sig}`;
 }
 
-export function verifySessionToken(rawToken: string | undefined | null): InternalSessionData | null {
+/**
+ * Verifies HMAC-SHA256 session cookie using timing-safe comparison and checks expiry.
+ */
+export function verifySessionToken(
+  rawToken: string | undefined | null
+): InternalSessionData | null {
   if (!rawToken || typeof rawToken !== 'string') return null;
   const parts = rawToken.split('.');
   if (parts.length !== 2) return null;
@@ -83,12 +102,17 @@ export function verifySessionToken(rawToken: string | undefined | null): Interna
 
   const sigBuf = Buffer.from(sig);
   const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+  if (
+    sigBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(new Uint8Array(sigBuf), new Uint8Array(expectedBuf))
+  ) {
     return null;
   }
 
   try {
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as InternalSessionData;
+    const parsed = JSON.parse(
+      Buffer.from(data, 'base64url').toString('utf8')
+    ) as InternalSessionData;
     if (!parsed || !parsed.id || !parsed.mode || typeof parsed.exp !== 'number') {
       return null;
     }
@@ -108,9 +132,7 @@ export function toPublicSessionUser(session: InternalSessionData): SessionUser {
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as GoogleTokenBundle;
-        sheetsConnected = Boolean(
-          parsed.accessToken && parsed.scope?.includes('spreadsheets')
-        );
+        sheetsConnected = Boolean(parsed.accessToken && parsed.scope?.includes('spreadsheets'));
       } catch {
         sheetsConnected = false;
       }
@@ -135,12 +157,40 @@ export async function getServerSession(): Promise<InternalSessionData | null> {
   return verifySessionToken(raw);
 }
 
-export function buildCookieOptions(maxAge = SESSION_TTL_SECONDS) {
-  const isHttps = envConfig.appUrl.startsWith('https://');
+/**
+ * Resolves a validated canonical origin to prevent Host-header open redirect attacks.
+ */
+export function getSafeAppOrigin(request: Request): string {
+  const configuredOrigin = new URL(envConfig.appUrl).origin;
+  try {
+    const reqUrl = new URL(request.url);
+    const reqHost = reqUrl.hostname.toLowerCase();
+    const configuredHost = new URL(configuredOrigin).hostname.toLowerCase();
+    const isSameOrLocal =
+      reqHost === configuredHost ||
+      reqHost === 'localhost' ||
+      reqHost === '127.0.0.1' ||
+      reqHost.endsWith('.vercel.app');
+    if (isSameOrLocal && (reqUrl.protocol === 'https:' || reqUrl.protocol === 'http:')) {
+      return reqUrl.origin;
+    }
+  } catch {
+    // Fall through to configured origin
+  }
+  return configuredOrigin;
+}
+
+/**
+ * Builds hardened HttpOnly session cookie options, automatically enabling `Secure` over HTTPS.
+ */
+export function buildCookieOptions(maxAge = SESSION_TTL_SECONDS, request?: Request) {
+  const forwardedProto = request?.headers.get('x-forwarded-proto')?.toLowerCase();
+  const reqHttps = request ? request.url.startsWith('https://') || forwardedProto === 'https' : false;
+  const isHttps = envConfig.appUrl.startsWith('https://') || reqHttps || process.env.NODE_ENV === 'production';
   return {
     httpOnly: true,
     sameSite: 'lax' as const,
-    secure: isHttps,
+    secure: isHttps && !envConfig.appUrl.startsWith('http://localhost'),
     path: '/',
     maxAge,
   };
@@ -176,7 +226,6 @@ export function getGoogleConsentUrl(options: {
   const client = createOAuthClient(options.redirectUri);
   const scopes = ['openid', 'email', 'profile'];
   if (options.includeSheetsScope) {
-    // Minimal scopes needed only to create & update the merchant's SmartVyapaar inventory sheet
     scopes.push('https://www.googleapis.com/auth/spreadsheets');
   }
 

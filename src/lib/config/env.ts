@@ -1,10 +1,23 @@
 import crypto from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 
 const globalForSecret = globalThis as unknown as { __svRuntimeSecret?: string };
 
 export const envConfig = {
   get appUrl(): string {
     return (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '');
+  },
+  get dataDir(): string {
+    if (process.env.SMARTVYAPAAR_DATA_DIR) {
+      return process.env.SMARTVYAPAAR_DATA_DIR;
+    }
+    if (process.env.DATA_DIR) {
+      return process.env.DATA_DIR;
+    }
+    return process.env.VERCEL
+      ? path.join(os.tmpdir(), 'smart-vyapaar-data')
+      : path.join(process.cwd(), 'data');
   },
   get sessionSecret(): string {
     const secret = process.env.SESSION_SECRET;
@@ -14,7 +27,7 @@ export const envConfig = {
     }
     if (!globalForSecret.__svRuntimeSecret) {
       console.warn(
-        '[SmartVyapaar] SESSION_SECRET not set; using ephemeral per-process CSPRNG secret. Set SESSION_SECRET in .env.local or Cloud Run env vars for persistent multi-instance sessions.'
+        '[SmartVyapaar] SESSION_SECRET not set; using ephemeral CSPRNG secret. Configure SESSION_SECRET in production env vars.'
       );
       globalForSecret.__svRuntimeSecret = crypto.randomBytes(32).toString('hex');
     }

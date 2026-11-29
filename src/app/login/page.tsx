@@ -1,25 +1,24 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, FlaskConical, Lock, Mail } from 'lucide-react';
 import { SmartVyapaarLogo } from '@/components/brand/SmartVyapaarLogo';
 
-export default function LoginPage() {
+function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [googleConfigured, setGoogleConfigured] = useState(true);
-  const [googleNotice, setGoogleNotice] = useState(false);
+  const [manualGoogleNotice, setManualGoogleNotice] = useState(false);
+
+  const googleNotice = manualGoogleNotice || searchParams.get('googlePending') === '1';
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('googlePending') === '1') {
-      setGoogleNotice(true);
-    }
     fetch('/api/auth/session', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d: { capabilities?: { googleOAuthConfigured?: boolean } }) => {
@@ -67,7 +66,7 @@ export default function LoginPage() {
   function handleGoogleClick(e: React.MouseEvent<HTMLAnchorElement>) {
     if (!googleConfigured) {
       e.preventDefault();
-      setGoogleNotice(true);
+      setManualGoogleNotice(true);
     }
   }
 
@@ -85,7 +84,10 @@ export default function LoginPage() {
         </div>
 
         {error && (
-          <p role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-800 font-medium">
+          <p
+            role="alert"
+            className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-800 font-medium"
+          >
             {error}
           </p>
         )}
@@ -96,7 +98,10 @@ export default function LoginPage() {
               Email Address
             </label>
             <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <Mail
+                className="w-4 h-4 text-slate-600 absolute left-3.5 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
               <input
                 id="login-email"
                 type="email"
@@ -104,17 +109,23 @@ export default function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="owner@yourshop.in"
-                className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2.5 text-sm"
+                className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-600"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="login-password" className="block text-sm font-semibold text-slate-800 mb-1.5">
+            <label
+              htmlFor="login-password"
+              className="block text-sm font-semibold text-slate-800 mb-1.5"
+            >
               Password
             </label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <Lock
+                className="w-4 h-4 text-slate-600 absolute left-3.5 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
               <input
                 id="login-password"
                 type="password"
@@ -122,7 +133,7 @@ export default function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter your password"
-                className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2.5 text-sm"
+                className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-600"
               />
             </div>
           </div>
@@ -139,7 +150,7 @@ export default function LoginPage() {
 
         <div className="relative flex items-center py-1">
           <div className="flex-grow border-t border-slate-200" />
-          <span className="shrink mx-3 text-xs font-semibold text-slate-500 uppercase">Or</span>
+          <span className="shrink mx-3 text-xs font-semibold text-slate-600 uppercase">Or</span>
           <div className="flex-grow border-t border-slate-200" />
         </div>
 
@@ -150,25 +161,40 @@ export default function LoginPage() {
             className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-[#0B2545] hover:bg-slate-50 transition"
           >
             <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
-              <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+              />
             </svg>
             Continue with Google
           </a>
 
           {googleNotice && (
-            <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
-              Google Sign-In is not enabled on this local preview server yet. You can create a store
-              account with Email &amp; Password below or use <strong>Explore Demo Store</strong> right away!
+            <p
+              role="status"
+              className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-950"
+            >
+              Google Sign-In is not enabled on this server yet. You can create a store account
+              with Email &amp; Password below or use <strong>Explore Demo Store</strong> right away!
             </p>
           )}
 
           <button
             type="button"
             onClick={() => void handleDemo()}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-[#15803D] hover:bg-emerald-100 transition"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 transition"
           >
             <FlaskConical className="w-4 h-4" aria-hidden="true" />
             Explore Demo Store
@@ -183,5 +209,19 @@ export default function LoginPage() {
         </p>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <main id="main-content" className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+          <div className="text-sm font-semibold text-[#0B2545]">Loading sign-in...</div>
+        </main>
+      }
+    >
+      <LoginContent />
+    </Suspense>
   );
 }

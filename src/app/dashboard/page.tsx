@@ -42,8 +42,10 @@ function DashboardContent() {
     language,
     refreshTriage,
     refreshWorkspace,
+    loadSampleData,
   } = useWorkspace();
   const [runningAi, setRunningAi] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
   const [saleBanner, setSaleBanner] = useState<string | null>(null);
 
@@ -55,10 +57,18 @@ function DashboardContent() {
     setRunningAi(false);
   }
 
+  async function handleLoadSampleData() {
+    setLoadingSample(true);
+    const res = await loadSampleData();
+    setLoadingSample(false);
+    setSaleBanner(res.message);
+  }
+
   const m = metrics ?? {
     totalProducts: 0,
     totalQuantity: 0,
     totalValuation: 0,
+    healthyCount: 0,
     expiringCount: 0,
     expiredCount: 0,
     lowStockCount: 0,
@@ -67,10 +77,8 @@ function DashboardContent() {
     restockRecommendedCount: 0,
   };
 
-  const healthyCount = Math.max(
-    0,
-    m.totalProducts - m.expiringCount - m.lowStockCount - m.overstockCount
-  );
+  const healthyCount = m.healthyCount;
+  const actionNeededCount = Math.max(0, m.totalProducts - healthyCount);
   const healthScore =
     m.totalProducts > 0
       ? Math.max(
@@ -103,6 +111,17 @@ function DashboardContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {items.length < 3 && (
+            <button
+              type="button"
+              onClick={() => void handleLoadSampleData()}
+              disabled={loadingSample}
+              className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 transition disabled:opacity-60"
+            >
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
+              {loadingSample ? 'Loading Sample Data...' : 'Load Sample Store Data'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setCounterOpen(true)}
@@ -271,7 +290,7 @@ function DashboardContent() {
               </p>
               <p className="text-3xl font-black text-white">{healthScore}%</p>
               <p className="text-xs text-slate-200">
-                {healthyCount} {strings.healthySkusLabel} • {m.expiringCount + m.lowStockCount}{' '}
+                {healthyCount} {strings.healthySkusLabel} • {actionNeededCount}{' '}
                 {strings.needActionLabel}
               </p>
             </div>

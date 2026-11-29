@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { MapPin, Megaphone, Plus, RefreshCw, Sparkles } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
@@ -34,8 +34,8 @@ function PromoStudioInner() {
   const [targetMode, setTargetMode] = useState<'item' | 'bundle' | 'custom'>(
     initialBundleId ? 'bundle' : 'item'
   );
-  const [selectedItemId, setSelectedItemId] = useState(initialItemId);
-  const [selectedBundleId, setSelectedBundleId] = useState(initialBundleId);
+  const [selectedItemIdOverride, setSelectedItemId] = useState(initialItemId);
+  const [selectedBundleIdOverride, setSelectedBundleId] = useState(initialBundleId);
 
   const [customTitle, setCustomTitle] = useState('');
   const [customItemIds, setCustomItemIds] = useState<string[]>([]);
@@ -48,7 +48,7 @@ function PromoStudioInner() {
   const [discountPercent, setDiscountPercent] = useState(
     Number.isFinite(initialDiscount) ? Math.min(90, Math.max(0, initialDiscount)) : 20
   );
-  const [promoLang, setPromoLang] = useState<SupportedLanguage>(defaultLang);
+  const [promoLangOverride, setPromoLang] = useState<SupportedLanguage | null>(null);
   const [tone, setTone] = useState<PromoTone>('friendly');
   const [includeMapsLink, setIncludeMapsLink] = useState(true);
   const [posterTheme, setPosterTheme] = useState<PosterTheme>('dukaan');
@@ -64,36 +64,28 @@ function PromoStudioInner() {
   const [error, setError] = useState<string | null>(null);
 
   const strings = UI_STRINGS[defaultLang];
-
-  useEffect(() => {
-    setPromoLang(defaultLang);
-  }, [defaultLang]);
+  const promoLang = promoLangOverride ?? defaultLang;
 
   const allBundles = useMemo(() => {
     const saved = customBundles.map((b) => ({
       id: b.id,
+      rawTitle: b.title,
       title: `${b.title} (My Bundle)`,
+      itemIds: b.itemIds,
       price: b.bundlePrice,
     }));
     const ai = (triage?.smartBundling ?? []).map((b) => ({
       id: b.id,
+      rawTitle: b.title,
       title: b.title,
+      itemIds: b.itemIds,
       price: b.suggestedBundlePrice,
     }));
     return [...saved, ...ai];
   }, [customBundles, triage]);
 
-  useEffect(() => {
-    if (!selectedItemId && items.length > 0 && !initialBundleId) {
-      setSelectedItemId(items[0].id);
-    }
-  }, [items, selectedItemId, initialBundleId]);
-
-  useEffect(() => {
-    if (!selectedBundleId && allBundles.length > 0) {
-      setSelectedBundleId(allBundles[0].id);
-    }
-  }, [allBundles, selectedBundleId]);
+  const selectedItemId = selectedItemIdOverride || (!initialBundleId && items[0]?.id) || '';
+  const selectedBundleId = selectedBundleIdOverride || allBundles[0]?.id || '';
 
   function toggleCustomItem(id: string) {
     setBundleSavedMsg(null);
@@ -113,9 +105,14 @@ function PromoStudioInner() {
     }
 
     try {
+      const activeBundle = allBundles.find(
+        (b) => b.id === (opts?.overrideBundleId || selectedBundleId)
+      );
       const payload = opts?.overrideBundleId
         ? {
             bundleId: opts.overrideBundleId,
+            bundleItemIds: activeBundle?.itemIds,
+            bundleTitle: activeBundle?.rawTitle,
             promotionType: 'bundle',
             discountPercent,
             language: promoLang,
@@ -135,6 +132,8 @@ function PromoStudioInner() {
           : {
               itemId: targetMode === 'item' ? selectedItemId : undefined,
               bundleId: targetMode === 'bundle' ? selectedBundleId : undefined,
+              bundleItemIds: targetMode === 'bundle' ? activeBundle?.itemIds : undefined,
+              bundleTitle: targetMode === 'bundle' ? activeBundle?.rawTitle : undefined,
               promotionType,
               discountPercent,
               language: promoLang,
@@ -257,33 +256,36 @@ function PromoStudioInner() {
             </p>
           )}
 
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1" role="group" aria-label="Promotion target mode">
             <button
               type="button"
+              aria-pressed={targetMode === 'item'}
               onClick={() => {
                 setTargetMode('item');
                 setPromotionType('clearance');
               }}
               className={`rounded-lg py-2 px-2 text-xs font-semibold transition ${
-                targetMode === 'item' ? 'bg-white text-[#0B2545] shadow-sm' : 'text-slate-600'
+                targetMode === 'item' ? 'bg-white text-[#0B2545] shadow-sm' : 'text-slate-700'
               }`}
             >
               {strings.singleItemTab}
             </button>
             <button
               type="button"
+              aria-pressed={targetMode === 'bundle'}
               onClick={() => {
                 setTargetMode('bundle');
                 setPromotionType('bundle');
               }}
               className={`rounded-lg py-2 px-2 text-xs font-semibold transition ${
-                targetMode === 'bundle' ? 'bg-white text-[#0B2545] shadow-sm' : 'text-slate-600'
+                targetMode === 'bundle' ? 'bg-white text-[#0B2545] shadow-sm' : 'text-slate-700'
               }`}
             >
               {strings.storeBundlesTab}
             </button>
             <button
               type="button"
+              aria-pressed={targetMode === 'custom'}
               onClick={() => {
                 setTargetMode('custom');
                 setPromotionType('bundle');
@@ -382,7 +384,7 @@ function PromoStudioInner() {
                 onChange={(e) => setTone(e.target.value as PromoTone)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
               >
-                {(Object.keys(TONE_META) as PromoTone[]).map((t) => (
+                {(Object.keys(TONE_META).slice(0, 4) as PromoTone[]).map((t) => (
                   <option key={t} value={t}>
                     {defaultLang === 'hi'
                       ? TONE_META[t].hiLabel
@@ -420,11 +422,12 @@ function PromoStudioInner() {
             <span className="block text-xs font-semibold text-slate-700 mb-1.5">
               {strings.languageFieldLabel}
             </span>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Promotion language">
               {(['en', 'hi', 'mr'] as SupportedLanguage[]).map((lang) => (
                 <button
                   key={lang}
                   type="button"
+                  aria-pressed={promoLang === lang}
                   onClick={() => setPromoLang(lang)}
                   className={`rounded-xl border py-2 text-xs font-semibold transition ${
                     promoLang === lang
@@ -456,7 +459,7 @@ function PromoStudioInner() {
           >
             {generating ? (
               <>
-                <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <RefreshCw className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 {strings.generatingPromo}
               </>
             ) : (
@@ -480,11 +483,12 @@ function PromoStudioInner() {
               <CounterPosterPreview
                 shopName={profile?.businessName || 'SmartVyapaar Store'}
                 shopLocation={profile?.shopLocation || 'Local Store'}
-                headline={offerPricing?.productName || promo.signboardHeadline}
+                headline={promo.signboardHeadline || offerPricing?.productName || 'Special Offer'}
                 subtext={promo.signboardSubtext}
                 discountPercent={discountPercent}
                 originalPrice={offerPricing?.originalPrice ?? 100}
                 discountedPrice={offerPricing?.discountedPrice ?? 80}
+                language={promo.language}
                 posterTheme={posterTheme}
                 setPosterTheme={setPosterTheme}
               />

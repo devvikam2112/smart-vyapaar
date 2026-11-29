@@ -3,15 +3,16 @@ import { NextResponse } from 'next/server';
 import {
   buildCookieOptions,
   getGoogleConsentUrl,
+  getSafeAppOrigin,
   OAUTH_STATE_COOKIE_NAME,
 } from '@/lib/auth/session';
-import { envConfig, isGoogleOAuthConfigured } from '@/lib/config/env';
+import { isGoogleOAuthConfigured } from '@/lib/config/env';
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const includeSheetsScope = url.searchParams.get('scope') === 'sheets';
   const returnTo = url.searchParams.get('next') || (includeSheetsScope ? '/settings' : '/dashboard');
-  const origin = `${url.protocol}//${url.host}` || envConfig.appUrl;
+  const origin = getSafeAppOrigin(request);
 
   if (!isGoogleOAuthConfigured()) {
     const loginUrl = new URL('/login', origin);
@@ -33,6 +34,6 @@ export async function GET(request: Request) {
   });
 
   const res = NextResponse.redirect(consentUrl);
-  res.cookies.set(OAUTH_STATE_COOKIE_NAME, nonce, buildCookieOptions(600));
+  res.cookies.set(OAUTH_STATE_COOKIE_NAME, nonce, buildCookieOptions(600, request));
   return res;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -20,15 +20,17 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_TAGLINE, SmartVyapaarLogo } from '@/components/brand/SmartVyapaarLogo';
 import { VyapaarAssistant } from '@/components/chat/VyapaarAssistant';
+import { Badge } from '@/components/ui/Badge';
+import { useFocusTrap } from '@/components/ui/useFocusTrap';
 import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import { LANGUAGE_META, UI_STRINGS } from '@/lib/i18n/labels';
 import { localizeNotification, localizeSeverity } from '@/lib/i18n/localizeRuntime';
 import type { SupportedLanguage } from '@/lib/types/domain';
-import { Badge } from '@/components/ui/Badge';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const mobileDrawerRef = useRef<HTMLDivElement>(null);
   const {
     loading,
     authenticated,
@@ -47,6 +49,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
+
+  useFocusTrap(mobileMenuOpen, mobileDrawerRef, () => setMobileMenuOpen(false));
 
   useEffect(() => {
     if (!authenticated && !loading) {
@@ -79,18 +83,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#EEF2F6]">
+      <main id="main-content" className="min-h-screen flex items-center justify-center bg-[#EEF2F6]">
         <div className="text-center space-y-3" role="status" aria-live="polite">
           <SmartVyapaarLogo size="lg" showTagline />
           <p className="text-base text-slate-700 font-medium">Loading your store workspace...</p>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (!authenticated || !user) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#EEF2F6] px-4">
+      <main id="main-content" className="min-h-screen flex items-center justify-center bg-[#EEF2F6] px-4">
         <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-lg p-8 text-center space-y-6">
           <div className="flex justify-center">
             <SmartVyapaarLogo size="lg" showTagline />
@@ -143,7 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
           </div>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -205,7 +209,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="fixed inset-0 bg-slate-900/60"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative w-72 max-w-[85vw] bg-[#0B2545] text-white flex flex-col h-full shadow-2xl">
+          <div
+            ref={mobileDrawerRef}
+            tabIndex={-1}
+            className="relative w-72 max-w-[85vw] bg-[#0B2545] text-white flex flex-col h-full shadow-2xl"
+          >
             <div className="p-4 flex items-center justify-between border-b border-white/10">
               <SmartVyapaarLogo size="sm" inverted />
               <button
@@ -271,26 +279,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-5 sm:px-7 py-3.5 flex items-center justify-between gap-3 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 sm:px-7 py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3 no-print">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
               aria-expanded={mobileMenuOpen}
-              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-[#15803D] truncate">{OFFICIAL_TAGLINE}</p>
-              <p className="text-base font-bold text-[#0B2545] truncate">
+              <p className="hidden sm:block text-sm font-semibold text-[#15803D] truncate">
+                {OFFICIAL_TAGLINE}
+              </p>
+              <p className="text-sm sm:text-base font-bold text-[#0B2545] truncate">
                 {profile?.businessName || 'SmartVyapaar'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3.5">
+          <div className="flex items-center gap-1.5 sm:gap-3.5">
             <div
               role="group"
               aria-label="Preferred Language"

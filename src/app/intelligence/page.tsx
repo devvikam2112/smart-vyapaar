@@ -53,13 +53,20 @@ function IntelligenceContent() {
           disabled={running || items.length === 0}
           className="inline-flex items-center gap-2 rounded-xl bg-[#15803D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#166534] transition disabled:opacity-60 shadow-sm"
         >
-          <RefreshCw className={`w-4 h-4 ${running ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw
+            className={`w-4 h-4 ${running ? 'animate-spin motion-reduce:animate-none' : ''}`}
+            aria-hidden="true"
+          />
           {running ? strings.analyzing : strings.runAnalysis}
         </button>
       </div>
 
       {/* Transparency Strip: Deterministic vs AI */}
-      <div className="rounded-2xl bg-[#EFF4FA] border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+      <div
+        role="status"
+        aria-live="polite"
+        className="rounded-2xl bg-[#EFF4FA] border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
+      >
         <div className="flex items-center gap-2 text-[#0B2545]">
           <ShieldCheck className="w-4 h-4 text-[#15803D] shrink-0" aria-hidden="true" />
           <span>
@@ -217,15 +224,15 @@ function IntelligenceContent() {
 
                 <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center">
                   <div>
-                    <p className="text-[11px] text-slate-500">{strings.currentCol}</p>
+                    <p className="text-xs font-medium text-slate-600">{strings.currentCol}</p>
                     <p className="font-bold text-red-700 font-mono">{r.currentQuantity}</p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-slate-500">{strings.minSafeCol}</p>
+                    <p className="text-xs font-medium text-slate-600">{strings.minSafeCol}</p>
                     <p className="font-bold text-slate-800 font-mono">{r.minThreshold}</p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-slate-500">{strings.reorderCol}</p>
+                    <p className="text-xs font-medium text-slate-600">{strings.reorderCol}</p>
                     <p className="font-bold text-[#15803D] font-mono">+{r.recommendedReorderQty}</p>
                   </div>
                 </div>

@@ -1,9 +1,26 @@
 import { NextResponse } from 'next/server';
+import { generatePromoWithGemini } from '@/lib/ai/gemini';
 import { requireApiSession } from '@/lib/auth/apiGuard';
 import { getMerchantWorkspace, recordActivity } from '@/lib/db/repository';
 import { runDeterministicTriage } from '@/lib/triage/engine';
-import { generatePromoWithGemini } from '@/lib/ai/gemini';
-import { promoRequestSchema } from '@/lib/validation/inventory';
+import type { InventoryItem } from '@/lib/types/domain';
+import { promoRequestSchema, sanitizeText } from '@/lib/validation/inventory';
+
+function resolveAiBundleItems(bundleId: string, items: InventoryItem[]): InventoryItem[] {
+  const suffix = bundleId.replace(/^ai-bundle-/, '');
+  if (!suffix) return [];
+
+  const byId = new Map(items.map((item) => [item.id, item]));
+  if (suffix.includes('--')) {
+    return suffix
+      .split('--')
+      .map((id) => byId.get(id))
+      .filter((x): x is InventoryItem => Boolean(x));
+  }
+
+  // Legacy single-dash concatenation fallback: match known item IDs cleanly
+  return items.filter((item) => suffix.includes(item.id));
+}
 
 export async function POST(request: Request) {
   const guard = await requireApiSession(request, 40);
@@ -29,6 +46,8 @@ export async function POST(request: Request) {
   const {
     itemId,
     bundleId,
+    bundleItemIds,
+    bundleTitle,
     customItemIds,
     customBundleTitle,
     promotionType,
@@ -45,10 +64,11 @@ export async function POST(request: Request) {
   if (customItemIds && customItemIds.length >= 2) {
     const matched = customItemIds
       .map((id) => workspace.items.find((i) => i.id === id))
-      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+      .filter((x): x is InventoryItem => Boolean(x));
     if (matched.length >= 2) {
       bundleItems = matched.map((m) => m.name);
-      productName = customBundleTitle?.trim() || `${matched[0].name} + ${matched[1].name} Combo`;
+      productName =
+        sanitizeText(customBundleTitle || '', 90) || `${matched[0].name} + ${matched[1].name} Combo`;
       originalPrice = Math.round(matched.reduce((s, m) => s + m.unitPrice, 0) * 100) / 100;
     }
   } else if (bundleId) {
@@ -57,6 +77,17 @@ export async function POST(request: Request) {
       productName = savedCustom.title;
       originalPrice = savedCustom.originalTotal;
       bundleItems = savedCustom.itemNames;
+    } else if (bundleItemIds && bundleItemIds.length >= 2) {
+      const matched = bundleItemIds
+        .map((id) => workspace.items.find((i) => i.id === id))
+        .filter((x): x is InventoryItem => Boolean(x));
+      if (matched.length >= 2) {
+        bundleItems = matched.map((m) => m.name);
+        productName =
+          sanitizeText(bundleTitle || '', 110) ||
+          `${matched[0].name} + ${matched[1].name} Smart Combo`;
+        originalPrice = Math.round(matched.reduce((s, m) => s + m.unitPrice, 0) * 100) / 100;
+      }
     } else {
       const triage = runDeterministicTriage(workspace.items);
       const bundle = triage.smartBundling.find((b) => b.id === bundleId);
@@ -64,6 +95,15 @@ export async function POST(request: Request) {
         productName = bundle.title;
         originalPrice = bundle.originalTotal;
         bundleItems = bundle.itemNames;
+      } else if (bundleId.startsWith('ai-bundle-')) {
+        const aiItems = resolveAiBundleItems(bundleId, workspace.items);
+        if (aiItems.length >= 2) {
+          bundleItems = aiItems.map((m) => m.name);
+          productName =
+            sanitizeText(bundleTitle || '', 110) ||
+            `${aiItems[0].name} + ${aiItems[1].name} Smart Combo`;
+          originalPrice = Math.round(aiItems.reduce((s, m) => s + m.unitPrice, 0) * 100) / 100;
+        }
       }
     }
   } else if (itemId) {

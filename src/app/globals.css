@@ -6,14 +6,27 @@
   --sv-navy: #0b2545;
   --sv-navy-deep: #06172e;
   --sv-emerald: #15803d;
-  --sv-emerald-bright: #16a34a;
+  --sv-emerald-bright: #166534;
   --sv-surface: #f8fafc;
   --sv-card: #ffffff;
   --sv-border: #e2e8f0;
 }
 
-html {
-  scroll-behavior: smooth;
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 body {

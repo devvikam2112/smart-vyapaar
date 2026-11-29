@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { AnalyticsBreakdown } from '@/lib/triage/engine';
 import type {
   ActivityLog,
   CustomBundle,
@@ -12,7 +13,6 @@ import type {
   SupportedLanguage,
   TriageReport,
 } from '@/lib/types/domain';
-import type { AnalyticsBreakdown } from '@/lib/triage/engine';
 
 interface SessionCapabilities {
   googleOAuthConfigured: boolean;
@@ -38,6 +38,7 @@ interface WorkspaceState {
   refreshWorkspace: (showSpinner?: boolean) => Promise<void>;
   refreshTriage: (useAi?: boolean) => Promise<TriageReport | null>;
   enterDemoMode: (reset?: boolean) => Promise<boolean>;
+  loadSampleData: () => Promise<{ ok: boolean; message: string }>;
   logout: () => Promise<void>;
   dismissAlert: (id: string) => Promise<void>;
 }
@@ -63,18 +64,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [triage, setTriage] = useState<TriageReport | null>(null);
   const [language, setLanguageState] = useState<SupportedLanguage>('en');
-
-  // Hydrate persisted language preference immediately on mount
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
-      if (saved === 'en' || saved === 'hi' || saved === 'mr') {
-        setLanguageState(saved);
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
 
   useEffect(() => {
     try {
@@ -162,7 +151,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setActivities(inv.activities);
         setNotifications(inv.notifications);
 
-        // Only adopt server profile language if localStorage has no explicit choice yet
         try {
           const localLang = window.localStorage.getItem(LANG_STORAGE_KEY);
           if (!localLang && inv.profile?.preferredLanguage) {
@@ -185,7 +173,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshWorkspace();
+    void Promise.resolve().then(() => {
+      try {
+        const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+        if (saved === 'en' || saved === 'hi' || saved === 'mr') {
+          setLanguageState(saved);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      void refreshWorkspace();
+    });
   }, [refreshWorkspace]);
 
   const enterDemoMode = useCallback(
@@ -202,6 +200,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [refreshWorkspace]
   );
 
+  const loadSampleData = useCallback(async () => {
+    try {
+      const res = await fetch('/api/inventory/sample', { method: 'POST' });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        return { ok: false, message: data.error || 'Could not load sample products.' };
+      }
+      await refreshWorkspace(false);
+      return { ok: true, message: data.message || 'Sample products loaded.' };
+    } catch {
+      return { ok: false, message: 'Network error while loading sample products.' };
+    }
+  }, [refreshWorkspace]);
+
   const logout = useCallback(async () => {
     await fetch('/api/auth/session', { method: 'DELETE' });
     await refreshWorkspace();
@@ -216,33 +228,54 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  return (
-    <WorkspaceContext.Provider
-      value={{
-        loading,
-        authenticated,
-        user,
-        capabilities,
-        profile,
-        items,
-        customBundles,
-        metrics,
-        analytics,
-        activities,
-        notifications,
-        triage,
-        language,
-        setLanguage,
-        refreshWorkspace,
-        refreshTriage,
-        enterDemoMode,
-        logout,
-        dismissAlert,
-      }}
-    >
-      {children}
-    </WorkspaceContext.Provider>
+  const value = useMemo<WorkspaceState>(
+    () => ({
+      loading,
+      authenticated,
+      user,
+      capabilities,
+      profile,
+      items,
+      customBundles,
+      metrics,
+      analytics,
+      activities,
+      notifications,
+      triage,
+      language,
+      setLanguage,
+      refreshWorkspace,
+      refreshTriage,
+      enterDemoMode,
+      loadSampleData,
+      logout,
+      dismissAlert,
+    }),
+    [
+      loading,
+      authenticated,
+      user,
+      capabilities,
+      profile,
+      items,
+      customBundles,
+      metrics,
+      analytics,
+      activities,
+      notifications,
+      triage,
+      language,
+      setLanguage,
+      refreshWorkspace,
+      refreshTriage,
+      enterDemoMode,
+      loadSampleData,
+      logout,
+      dismissAlert,
+    ]
   );
+
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 
 export function useWorkspace() {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import {
   CheckCircle2,
@@ -13,10 +13,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
-import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import { Badge } from '@/components/ui/Badge';
+import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import { UI_STRINGS } from '@/lib/i18n/labels';
-import type { BusinessCategory, SupportedLanguage } from '@/lib/types/domain';
+import type { BusinessCategory, MerchantProfile, SupportedLanguage } from '@/lib/types/domain';
 import type { TaxVerificationResult } from '@/lib/validation/taxId';
 
 const BUSINESS_CATEGORIES: BusinessCategory[] = [
@@ -29,48 +29,42 @@ const BUSINESS_CATEGORIES: BusinessCategory[] = [
   'Other Retail',
 ];
 
-function SettingsContent() {
-  const { profile, user, capabilities, language, refreshWorkspace } = useWorkspace();
+function SettingsContentInner({ profile }: { profile: MerchantProfile | null }) {
+  const { user, capabilities, language, refreshWorkspace } = useWorkspace();
   const strings = UI_STRINGS[language];
 
-  const [businessName, setBusinessName] = useState('');
-  const [businessCategory, setBusinessCategory] = useState<BusinessCategory>('Grocery & Kirana');
-  const [ownerName, setOwnerName] = useState('');
-  const [shopLocation, setShopLocation] = useState('');
-  const [preferredLanguage, setPreferredLanguage] = useState<SupportedLanguage>('en');
-  const [phone, setPhone] = useState('');
+  const [businessName, setBusinessName] = useState(profile?.businessName || '');
+  const [businessCategory, setBusinessCategory] = useState<BusinessCategory>(
+    profile?.businessCategory || 'Grocery & Kirana'
+  );
+  const [ownerName, setOwnerName] = useState(profile?.ownerName || '');
+  const [shopLocation, setShopLocation] = useState(profile?.shopLocation || '');
+  const [preferredLanguage, setPreferredLanguage] = useState<SupportedLanguage>(
+    profile?.preferredLanguage || 'en'
+  );
+  const [phone, setPhone] = useState(profile?.phone || '');
 
-  const [taxIdType, setTaxIdType] = useState<'gstin' | 'pan' | 'none'>('gstin');
-  const [gstin, setGstin] = useState('');
-  const [pan, setPan] = useState('');
+  const [taxIdType, setTaxIdType] = useState<'gstin' | 'pan' | 'none'>(
+    profile?.taxIdType || (profile?.gstin ? 'gstin' : profile?.pan ? 'pan' : 'gstin')
+  );
+  const [gstin, setGstin] = useState(profile?.gstin || '');
+  const [pan, setPan] = useState(profile?.pan || '');
   const [verifyingTax, setVerifyingTax] = useState(false);
-  const [taxResult, setTaxResult] = useState<TaxVerificationResult | null>(null);
+  const [taxResult, setTaxResult] = useState<TaxVerificationResult | null>(
+    profile?.taxIdDetails
+      ? {
+          valid: Boolean(profile.taxIdVerified),
+          type: profile.taxIdType === 'gstin' ? 'gstin' : 'pan',
+          normalized: (profile.gstin || profile.pan || '').toUpperCase(),
+          message: profile.taxIdDetails,
+        }
+      : null
+  );
 
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
-
-  useEffect(() => {
-    if (!profile) return;
-    setBusinessName(profile.businessName);
-    setBusinessCategory(profile.businessCategory);
-    setOwnerName(profile.ownerName);
-    setShopLocation(profile.shopLocation);
-    setPreferredLanguage(profile.preferredLanguage);
-    setPhone(profile.phone || '');
-    setTaxIdType(profile.taxIdType || (profile.gstin ? 'gstin' : profile.pan ? 'pan' : 'gstin'));
-    setGstin(profile.gstin || '');
-    setPan(profile.pan || '');
-    if (profile.taxIdDetails) {
-      setTaxResult({
-        valid: Boolean(profile.taxIdVerified),
-        type: profile.taxIdType === 'gstin' ? 'gstin' : 'pan',
-        normalized: (profile.gstin || profile.pan || '').toUpperCase(),
-        message: profile.taxIdDetails,
-      });
-    }
-  }, [profile]);
 
   async function handleVerifyTax() {
     if (taxIdType === 'none') return;
@@ -471,6 +465,11 @@ function SettingsContent() {
       </div>
     </div>
   );
+}
+
+function SettingsContent() {
+  const { profile } = useWorkspace();
+  return <SettingsContentInner key={profile?.updatedAt ?? 'loading'} profile={profile} />;
 }
 
 export default function SettingsPage() {

@@ -1,20 +1,29 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import crypto from 'node:crypto';
-import { get as blobGet, put as blobPut } from '@vercel/blob';
-import { JWT } from 'google-auth-library';
-import { envConfig, isFirestoreConfigured } from '@/lib/config/env';
+import { hashPassword, verifyPassword } from '@/lib/auth/password';
+import { isFirestoreConfigured } from '@/lib/config/env';
+import {
+  blobReadJson,
+  blobWriteJson,
+  getTenantBlobPath,
+  getUserBlobPath,
+  isVercelBlobConfigured,
+} from '@/lib/db/blobStore';
 import {
   createDemoActivities,
   createDemoCustomBundles,
   createDemoInventory,
   createDemoProfile,
 } from '@/lib/db/demoSeed';
-import { runDeterministicTriage } from '@/lib/triage/engine';
+import { loadFromFirestore, saveToFirestore } from '@/lib/db/firestoreStore';
+import {
+  readLocalDb,
+  type LocalUserAccount,
+  type TenantWorkspace,
+  withFileLock,
+  writeLocalDb,
+} from '@/lib/db/localStore';
 import { formatIndianDate } from '@/lib/format/indian';
-import { hashPassword, verifyPassword } from '@/lib/auth/password';
-import { verifyGSTIN, verifyPAN } from '@/lib/validation/taxId';
+import { runDeterministicTriage } from '@/lib/triage/engine';
 import type {
   ActivityLog,
   BusinessCategory,
@@ -23,133 +32,33 @@ import type {
   MerchantProfile,
   NotificationItem,
 } from '@/lib/types/domain';
+import { verifyGSTIN, verifyPAN } from '@/lib/validation/taxId';
 import type { ValidatedInventoryInput } from '@/lib/validation/inventory';
 
 export type TenantMode = 'google' | 'local' | 'demo';
 
-interface LocalUserAccount {
-  id: string;
-  email: string;
-  ownerName: string;
-  passwordHash: string;
-  createdAt: string;
-}
-
-interface TenantWorkspace {
-  profile: MerchantProfile;
-  items: InventoryItem[];
-  customBundles: CustomBundle[];
-  activities: ActivityLog[];
-  dismissedNotificationIds: string[];
-}
-
-interface LocalDatabaseSchema {
-  users?: Record<string, LocalUserAccount>;
-  tenants: Record<string, TenantWorkspace>;
-}
-
-const DATA_DIR = process.env.VERCEL
-  ? path.join(os.tmpdir(), 'smart-vyapaar-data')
-  : path.join(process.cwd(), 'data');
-const DATA_FILE = path.join(DATA_DIR, 'smartvyapaar-store.json');
-
-function isVercelBlobConfigured(): boolean {
-  return Boolean(
-    process.env.BLOB_READ_WRITE_TOKEN || (process.env.VERCEL && process.env.BLOB_STORE_ID)
-  );
-}
-
-function getUserBlobPath(emailKey: string): string {
-  const hash = crypto.createHash('sha256').update(emailKey).digest('hex');
-  return `smartvyapaar/users/${hash}.json`;
-}
-
-function getTenantBlobPath(tenantKey: string): string {
-  return `smartvyapaar/tenants/${tenantKey}.json`;
-}
-
-async function blobReadJson<T>(pathname: string): Promise<T | null> {
-  try {
-    const res = await blobGet(pathname, { access: 'private', useCache: false });
-    if (!res || res.statusCode !== 200 || !res.stream) return null;
-    const raw = await new Response(res.stream).text();
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
-}
-
-async function blobWriteJson(pathname: string, value: unknown): Promise<void> {
-  await blobPut(pathname, JSON.stringify(value, null, 2), {
-    access: 'private',
-    addRandomSuffix: false,
-    allowOverwrite: true,
-    contentType: 'application/json',
-  });
-}
-
-let writeLock: Promise<void> = Promise.resolve();
-
-function withFileLock<T>(task: () => Promise<T>): Promise<T> {
-  const next = writeLock.then(task, task);
-  writeLock = next.then(
-    () => undefined,
-    () => undefined
-  );
-  return next;
-}
-
-async function readLocalDb(): Promise<LocalDatabaseSchema> {
-  try {
-    const raw = await fs.readFile(DATA_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as LocalDatabaseSchema;
-    if (parsed && typeof parsed.tenants === 'object') {
-      return { users: parsed.users ?? {}, tenants: parsed.tenants };
-    }
-  } catch {
-    // First-run file creation
-  }
-  return { users: {}, tenants: {} };
-}
-
-async function writeLocalDb(db: LocalDatabaseSchema): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const tempPath = `${DATA_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  const serialized = JSON.stringify(db, null, 2);
-  await fs.writeFile(tempPath, serialized, 'utf8');
-
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      await fs.rename(tempPath, DATA_FILE);
-      return;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if ((code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') && attempt < 4) {
-        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
-        continue;
-      }
-      await fs.unlink(tempPath).catch(() => undefined);
-      if (code === 'EPERM' || code === 'EBUSY') {
-        await fs.writeFile(DATA_FILE, serialized, 'utf8');
-        return;
-      }
-      throw err;
-    }
-  }
-}
-
 /**
- * Generates strict tenant key so demo data, local accounts, and Google merchant records never collide.
+ * Generates a strict tenant key so demo sandboxes, local accounts, and Google accounts stay isolated.
  */
 export function getTenantStorageKey(mode: TenantMode, userId: string): string {
   const safeId = userId.replace(/[^a-zA-Z0-9_-]/g, '_');
   return `${mode}__${safeId}`;
 }
 
-function createDefaultPrivateWorkspace(
+function createInitialWorkspace(
+  mode: TenantMode,
   tenantKey: string,
   userHints?: { name?: string; email?: string }
 ): TenantWorkspace {
+  if (mode === 'demo') {
+    return {
+      profile: createDemoProfile(tenantKey),
+      items: createDemoInventory(),
+      customBundles: createDemoCustomBundles(),
+      activities: createDemoActivities(),
+      dismissedNotificationIds: [],
+    };
+  }
   return {
     profile: {
       id: tenantKey,
@@ -178,70 +87,69 @@ function createDefaultPrivateWorkspace(
   };
 }
 
-async function getFirestoreToken(): Promise<string> {
-  const client = new JWT({
-    email: envConfig.firebaseClientEmail,
-    key: envConfig.firebasePrivateKey,
-    scopes: ['https://www.googleapis.com/auth/datastore'],
-  });
-  const tokenRes = await client.authorize();
-  if (!tokenRes.access_token) {
-    throw new Error('Failed to obtain Firestore access token.');
-  }
-  return tokenRes.access_token;
-}
+function buildRegisteredMerchantRecords(input: {
+  ownerName: string;
+  businessName: string;
+  businessCategory: BusinessCategory;
+  shopLocation: string;
+  email: string;
+  password: string;
+  taxIdType: 'gstin' | 'pan';
+  taxIdValue: string;
+}): { user: LocalUserAccount; profile: MerchantProfile; workspace: TenantWorkspace; tenantKey: string } {
+  const emailKey = input.email.trim().toLowerCase();
+  const taxCheck =
+    input.taxIdType === 'gstin' ? verifyGSTIN(input.taxIdValue) : verifyPAN(input.taxIdValue);
+  const userId = `loc-${crypto.randomUUID().slice(0, 12)}`;
+  const now = new Date().toISOString();
 
-async function loadFromFirestore(tenantKey: string): Promise<TenantWorkspace | null> {
-  try {
-    const token = await getFirestoreToken();
-    const url = `https://firestore.googleapis.com/v1/projects/${envConfig.firebaseProjectId}/databases/(default)/documents/merchants/${encodeURIComponent(
-      tenantKey
-    )}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`Firestore read failed: ${res.status}`);
-    const doc = (await res.json()) as {
-      fields?: { payloadJson?: { stringValue?: string } };
-    };
-    const rawJson = doc.fields?.payloadJson?.stringValue;
-    if (!rawJson) return null;
-    const parsed = JSON.parse(rawJson) as TenantWorkspace;
-    return { ...parsed, customBundles: parsed.customBundles ?? [] };
-  } catch (err) {
-    console.warn('[Firestore fallback to local store]', (err as Error).message);
-    return null;
-  }
-}
+  const user: LocalUserAccount = {
+    id: userId,
+    email: emailKey,
+    ownerName: input.ownerName,
+    passwordHash: hashPassword(input.password),
+    createdAt: now,
+  };
 
-async function saveToFirestore(tenantKey: string, workspace: TenantWorkspace): Promise<boolean> {
-  try {
-    const token = await getFirestoreToken();
-    const url = `https://firestore.googleapis.com/v1/projects/${envConfig.firebaseProjectId}/databases/(default)/documents/merchants/${encodeURIComponent(
-      tenantKey
-    )}`;
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
+  const tenantKey = getTenantStorageKey('local', userId);
+  const profile: MerchantProfile = {
+    id: tenantKey,
+    businessName: input.businessName,
+    businessCategory: input.businessCategory,
+    ownerName: input.ownerName,
+    shopLocation: input.shopLocation,
+    preferredLanguage: 'en',
+    currency: 'INR',
+    email: emailKey,
+    taxIdType: input.taxIdType,
+    gstin: input.taxIdType === 'gstin' ? taxCheck.normalized : undefined,
+    pan: input.taxIdType === 'pan' ? taxCheck.normalized : taxCheck.extractedPan,
+    taxIdVerified: taxCheck.valid,
+    taxIdDetails: taxCheck.message,
+    updatedAt: now,
+  };
+
+  const workspace: TenantWorkspace = {
+    profile,
+    items: [],
+    customBundles: [],
+    activities: [
+      {
+        id: `act-${crypto.randomUUID().slice(0, 8)}`,
+        action: 'profile_updated',
+        summary: `Registered store "${profile.businessName}" (${taxCheck.type.toUpperCase()} verified).`,
+        timestamp: now,
       },
-      body: JSON.stringify({
-        fields: {
-          payloadJson: { stringValue: JSON.stringify(workspace) },
-          updatedAt: { stringValue: new Date().toISOString() },
-        },
-      }),
-    });
-    return res.ok;
-  } catch (err) {
-    console.warn('[Firestore write fallback]', (err as Error).message);
-    return false;
-  }
+    ],
+    dismissedNotificationIds: [],
+  };
+
+  return { user, profile, workspace, tenantKey };
 }
 
+/**
+ * Registers a local merchant account with scrypt password hashing and verified GSTIN/PAN metadata.
+ */
 export async function registerLocalMerchant(input: {
   ownerName: string;
   businessName: string;
@@ -253,58 +161,11 @@ export async function registerLocalMerchant(input: {
   taxIdValue: string;
 }): Promise<{ user: LocalUserAccount; profile: MerchantProfile }> {
   const emailKey = input.email.trim().toLowerCase();
-  const taxCheck =
-    input.taxIdType === 'gstin' ? verifyGSTIN(input.taxIdValue) : verifyPAN(input.taxIdValue);
 
   if (isVercelBlobConfigured()) {
     const existing = await blobReadJson<LocalUserAccount>(getUserBlobPath(emailKey));
-    if (existing) {
-      throw new Error('EMAIL_ALREADY_REGISTERED');
-    }
-
-    const userId = `loc-${crypto.randomUUID().slice(0, 12)}`;
-    const now = new Date().toISOString();
-    const user: LocalUserAccount = {
-      id: userId,
-      email: emailKey,
-      ownerName: input.ownerName,
-      passwordHash: hashPassword(input.password),
-      createdAt: now,
-    };
-
-    const tenantKey = getTenantStorageKey('local', userId);
-    const profile: MerchantProfile = {
-      id: tenantKey,
-      businessName: input.businessName,
-      businessCategory: input.businessCategory,
-      ownerName: input.ownerName,
-      shopLocation: input.shopLocation,
-      preferredLanguage: 'en',
-      currency: 'INR',
-      email: emailKey,
-      taxIdType: input.taxIdType,
-      gstin: input.taxIdType === 'gstin' ? taxCheck.normalized : undefined,
-      pan: input.taxIdType === 'pan' ? taxCheck.normalized : taxCheck.extractedPan,
-      taxIdVerified: taxCheck.valid,
-      taxIdDetails: taxCheck.message,
-      updatedAt: now,
-    };
-
-    const workspace: TenantWorkspace = {
-      profile,
-      items: [],
-      customBundles: [],
-      activities: [
-        {
-          id: `act-${crypto.randomUUID().slice(0, 8)}`,
-          action: 'profile_updated',
-          summary: `Registered store "${profile.businessName}" (${taxCheck.type.toUpperCase()} verified).`,
-          timestamp: now,
-        },
-      ],
-      dismissedNotificationIds: [],
-    };
-
+    if (existing) throw new Error('EMAIL_ALREADY_REGISTERED');
+    const { user, profile, workspace, tenantKey } = buildRegisteredMerchantRecords(input);
     await Promise.all([
       blobWriteJson(getUserBlobPath(emailKey), user),
       blobWriteJson(getTenantBlobPath(tenantKey), workspace),
@@ -315,61 +176,20 @@ export async function registerLocalMerchant(input: {
   return withFileLock(async () => {
     const db = await readLocalDb();
     db.users = db.users ?? {};
-
     const existing = Object.values(db.users).find((u) => u.email === emailKey);
-    if (existing) {
-      throw new Error('EMAIL_ALREADY_REGISTERED');
-    }
+    if (existing) throw new Error('EMAIL_ALREADY_REGISTERED');
 
-    const userId = `loc-${crypto.randomUUID().slice(0, 12)}`;
-    const now = new Date().toISOString();
-    const user: LocalUserAccount = {
-      id: userId,
-      email: emailKey,
-      ownerName: input.ownerName,
-      passwordHash: hashPassword(input.password),
-      createdAt: now,
-    };
-
-    const tenantKey = getTenantStorageKey('local', userId);
-    const profile: MerchantProfile = {
-      id: tenantKey,
-      businessName: input.businessName,
-      businessCategory: input.businessCategory,
-      ownerName: input.ownerName,
-      shopLocation: input.shopLocation,
-      preferredLanguage: 'en',
-      currency: 'INR',
-      email: emailKey,
-      taxIdType: input.taxIdType,
-      gstin: input.taxIdType === 'gstin' ? taxCheck.normalized : undefined,
-      pan: input.taxIdType === 'pan' ? taxCheck.normalized : taxCheck.extractedPan,
-      taxIdVerified: taxCheck.valid,
-      taxIdDetails: taxCheck.message,
-      updatedAt: now,
-    };
-
-    db.users[userId] = user;
-    db.tenants[tenantKey] = {
-      profile,
-      items: [],
-      customBundles: [],
-      activities: [
-        {
-          id: `act-${crypto.randomUUID().slice(0, 8)}`,
-          action: 'profile_updated',
-          summary: `Registered store "${profile.businessName}" (${taxCheck.type.toUpperCase()} verified).`,
-          timestamp: now,
-        },
-      ],
-      dismissedNotificationIds: [],
-    };
-
+    const { user, profile, workspace, tenantKey } = buildRegisteredMerchantRecords(input);
+    db.users[user.id] = user;
+    db.tenants[tenantKey] = workspace;
     await writeLocalDb(db);
     return { user, profile };
   });
 }
 
+/**
+ * Verifies local merchant email & password using timing-safe scrypt hash verification.
+ */
 export async function authenticateLocalMerchant(
   email: string,
   password: string
@@ -377,19 +197,19 @@ export async function authenticateLocalMerchant(
   const emailKey = email.trim().toLowerCase();
   if (isVercelBlobConfigured()) {
     const user = await blobReadJson<LocalUserAccount>(getUserBlobPath(emailKey));
-    if (!user) return null;
-    if (!verifyPassword(password, user.passwordHash)) return null;
+    if (!user || !verifyPassword(password, user.passwordHash)) return null;
     return user;
   }
 
-  const db = await readLocalDb();
-  const user = Object.values(db.users ?? {}).find((u) => u.email === emailKey);
-  if (!user) return null;
-  if (!verifyPassword(password, user.passwordHash)) return null;
-  return user;
+  return withFileLock(async () => {
+    const db = await readLocalDb();
+    const user = Object.values(db.users ?? {}).find((u) => u.email === emailKey);
+    if (!user || !verifyPassword(password, user.passwordHash)) return null;
+    return user;
+  });
 }
 
-async function ensureTenantWorkspace(
+async function resolveOrCreateWorkspaceFromStore(
   mode: TenantMode,
   userId: string,
   userHints?: { name?: string; email?: string }
@@ -404,17 +224,7 @@ async function ensureTenantWorkspace(
   if (isVercelBlobConfigured()) {
     let workspace = await blobReadJson<TenantWorkspace>(getTenantBlobPath(tenantKey));
     if (!workspace) {
-      workspace =
-        mode === 'demo'
-          ? {
-              profile: createDemoProfile(tenantKey),
-              items: createDemoInventory(),
-              customBundles: createDemoCustomBundles(),
-              activities: createDemoActivities(),
-              dismissedNotificationIds: [],
-            }
-          : createDefaultPrivateWorkspace(tenantKey, userHints);
-
+      workspace = createInitialWorkspace(mode, tenantKey, userHints);
       await blobWriteJson(getTenantBlobPath(tenantKey), workspace);
       if (mode === 'google' && isFirestoreConfigured()) {
         await saveToFirestore(tenantKey, workspace);
@@ -428,19 +238,8 @@ async function ensureTenantWorkspace(
   return withFileLock(async () => {
     const db = await readLocalDb();
     let workspace = db.tenants[tenantKey];
-
     if (!workspace) {
-      workspace =
-        mode === 'demo'
-          ? {
-              profile: createDemoProfile(tenantKey),
-              items: createDemoInventory(),
-              customBundles: createDemoCustomBundles(),
-              activities: createDemoActivities(),
-              dismissedNotificationIds: [],
-            }
-          : createDefaultPrivateWorkspace(tenantKey, userHints);
-
+      workspace = createInitialWorkspace(mode, tenantKey, userHints);
       db.tenants[tenantKey] = workspace;
       await writeLocalDb(db);
       if (mode === 'google' && isFirestoreConfigured()) {
@@ -449,85 +248,133 @@ async function ensureTenantWorkspace(
     } else if (!workspace.customBundles) {
       workspace.customBundles = mode === 'demo' ? createDemoCustomBundles() : [];
     }
-
     return { tenantKey, workspace };
   });
 }
 
-async function persistWorkspace(
+/**
+ * Executes an atomic read-modify-write mutation on a single tenant workspace under lock.
+ */
+async function mutateTenantWorkspace<T>(
   mode: TenantMode,
-  tenantKey: string,
-  workspace: TenantWorkspace
-): Promise<void> {
+  userId: string,
+  mutator: (workspace: TenantWorkspace, tenantKey: string) => { result: T; changed: boolean }
+): Promise<T> {
+  const tenantKey = getTenantStorageKey(mode, userId);
+
   if (isVercelBlobConfigured()) {
-    await blobWriteJson(getTenantBlobPath(tenantKey), workspace);
-  } else {
-    await withFileLock(async () => {
-      const db = await readLocalDb();
+    const { workspace } = await resolveOrCreateWorkspaceFromStore(mode, userId);
+    const { result, changed } = mutator(workspace, tenantKey);
+    if (changed) {
+      await blobWriteJson(getTenantBlobPath(tenantKey), workspace);
+      if (mode === 'google' && isFirestoreConfigured()) {
+        await saveToFirestore(tenantKey, workspace);
+      }
+    }
+    return result;
+  }
+
+  return withFileLock(async () => {
+    const db = await readLocalDb();
+    let workspace = db.tenants[tenantKey];
+    let created = false;
+    if (!workspace) {
+      if (mode === 'google' && isFirestoreConfigured()) {
+        workspace = (await loadFromFirestore(tenantKey)) ?? createInitialWorkspace(mode, tenantKey);
+      } else {
+        workspace = createInitialWorkspace(mode, tenantKey);
+      }
+      created = true;
+    } else if (!workspace.customBundles) {
+      workspace.customBundles = mode === 'demo' ? createDemoCustomBundles() : [];
+    }
+
+    const { result, changed } = mutator(workspace, tenantKey);
+    if (changed || created) {
       db.tenants[tenantKey] = workspace;
       await writeLocalDb(db);
-    });
-  }
-
-  if (mode === 'google' && isFirestoreConfigured()) {
-    await saveToFirestore(tenantKey, workspace);
-  }
+      if (mode === 'google' && isFirestoreConfigured()) {
+        await saveToFirestore(tenantKey, workspace);
+      }
+    }
+    return result;
+  });
 }
 
+function appendActivity(
+  workspace: TenantWorkspace,
+  action: ActivityLog['action'],
+  summary: string,
+  timestamp = new Date().toISOString()
+): void {
+  workspace.activities.unshift({
+    id: `act-${crypto.randomUUID().slice(0, 8)}`,
+    action,
+    summary,
+    timestamp,
+  });
+  workspace.activities = workspace.activities.slice(0, 25);
+}
+
+/**
+ * Loads or lazily initializes an isolated merchant workspace for the active tenant.
+ */
 export async function getMerchantWorkspace(
   mode: TenantMode,
   userId: string,
   userHints?: { name?: string; email?: string }
-) {
-  const { workspace } = await ensureTenantWorkspace(mode, userId, userHints);
+): Promise<TenantWorkspace> {
+  const { workspace } = await resolveOrCreateWorkspaceFromStore(mode, userId, userHints);
   return workspace;
 }
 
+/**
+ * Updates merchant profile details and re-verifies GSTIN/PAN status atomically.
+ */
 export async function updateMerchantProfile(
   mode: TenantMode,
   userId: string,
   profilePatch: Omit<MerchantProfile, 'id' | 'updatedAt' | 'email' | 'taxIdVerified' | 'taxIdDetails'>
 ): Promise<MerchantProfile> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
+  return mutateTenantWorkspace(mode, userId, (workspace, tenantKey) => {
+    let taxIdVerified = false;
+    let taxIdDetails: string | undefined;
+    let normalizedGstin = profilePatch.gstin;
+    let normalizedPan = profilePatch.pan;
 
-  let taxIdVerified = false;
-  let taxIdDetails: string | undefined;
-  let normalizedGstin = profilePatch.gstin;
-  let normalizedPan = profilePatch.pan;
+    if (profilePatch.taxIdType === 'gstin' && profilePatch.gstin) {
+      const res = verifyGSTIN(profilePatch.gstin);
+      taxIdVerified = res.valid;
+      taxIdDetails = res.message;
+      normalizedGstin = res.normalized;
+      if (res.extractedPan) normalizedPan = res.extractedPan;
+    } else if (profilePatch.taxIdType === 'pan' && profilePatch.pan) {
+      const res = verifyPAN(profilePatch.pan);
+      taxIdVerified = res.valid;
+      taxIdDetails = res.message;
+      normalizedPan = res.normalized;
+    }
 
-  if (profilePatch.taxIdType === 'gstin' && profilePatch.gstin) {
-    const res = verifyGSTIN(profilePatch.gstin);
-    taxIdVerified = res.valid;
-    taxIdDetails = res.message;
-    normalizedGstin = res.normalized;
-    if (res.extractedPan) normalizedPan = res.extractedPan;
-  } else if (profilePatch.taxIdType === 'pan' && profilePatch.pan) {
-    const res = verifyPAN(profilePatch.pan);
-    taxIdVerified = res.valid;
-    taxIdDetails = res.message;
-    normalizedPan = res.normalized;
-  }
+    const now = new Date().toISOString();
+    workspace.profile = {
+      ...workspace.profile,
+      ...profilePatch,
+      gstin: normalizedGstin,
+      pan: normalizedPan,
+      taxIdVerified,
+      taxIdDetails,
+      id: tenantKey,
+      updatedAt: now,
+    };
 
-  workspace.profile = {
-    ...workspace.profile,
-    ...profilePatch,
-    gstin: normalizedGstin,
-    pan: normalizedPan,
-    taxIdVerified,
-    taxIdDetails,
-    id: tenantKey,
-    updatedAt: new Date().toISOString(),
-  };
-
-  workspace.activities.unshift({
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    action: 'profile_updated',
-    summary: `Updated business profile for ${workspace.profile.businessName}.`,
-    timestamp: new Date().toISOString(),
+    appendActivity(
+      workspace,
+      'profile_updated',
+      `Updated business profile for ${workspace.profile.businessName}.`,
+      now
+    );
+    return { result: workspace.profile, changed: true };
   });
-  workspace.activities = workspace.activities.slice(0, 25);
-  await persistWorkspace(mode, tenantKey, workspace);
-  return workspace.profile;
 }
 
 export async function addInventoryItem(
@@ -535,24 +382,23 @@ export async function addInventoryItem(
   userId: string,
   input: ValidatedInventoryInput
 ): Promise<InventoryItem> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  const now = new Date().toISOString();
-  const item: InventoryItem = {
-    id: `item-${crypto.randomUUID().slice(0, 8)}`,
-    ...input,
-    createdAt: now,
-    updatedAt: now,
-  };
-  workspace.items.unshift(item);
-  workspace.activities.unshift({
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    action: 'added',
-    summary: `Added "${item.name}" (${item.quantity} units @ ₹${item.unitPrice}).`,
-    timestamp: now,
+  return mutateTenantWorkspace(mode, userId, (workspace) => {
+    const now = new Date().toISOString();
+    const item: InventoryItem = {
+      id: `item-${crypto.randomUUID().slice(0, 8)}`,
+      ...input,
+      createdAt: now,
+      updatedAt: now,
+    };
+    workspace.items.unshift(item);
+    appendActivity(
+      workspace,
+      'added',
+      `Added "${item.name}" (${item.quantity} units @ ₹${item.unitPrice}).`,
+      now
+    );
+    return { result: item, changed: true };
   });
-  workspace.activities = workspace.activities.slice(0, 25);
-  await persistWorkspace(mode, tenantKey, workspace);
-  return item;
 }
 
 export async function addBulkInventoryItems(
@@ -560,25 +406,54 @@ export async function addBulkInventoryItems(
   userId: string,
   inputs: ValidatedInventoryInput[]
 ): Promise<InventoryItem[]> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  const now = new Date().toISOString();
-  const created: InventoryItem[] = inputs.map((input) => ({
-    id: `item-${crypto.randomUUID().slice(0, 8)}`,
-    ...input,
-    createdAt: now,
-    updatedAt: now,
-  }));
-
-  workspace.items.unshift(...created);
-  workspace.activities.unshift({
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    action: 'imported',
-    summary: `Bulk imported ${created.length} product(s) into inventory.`,
-    timestamp: now,
+  return mutateTenantWorkspace(mode, userId, (workspace) => {
+    const now = new Date().toISOString();
+    const created: InventoryItem[] = inputs.map((input) => ({
+      id: `item-${crypto.randomUUID().slice(0, 8)}`,
+      ...input,
+      createdAt: now,
+      updatedAt: now,
+    }));
+    workspace.items.unshift(...created);
+    appendActivity(
+      workspace,
+      'imported',
+      `Bulk imported ${created.length} product(s) into inventory.`,
+      now
+    );
+    return { result: created, changed: true };
   });
-  workspace.activities = workspace.activities.slice(0, 25);
-  await persistWorkspace(mode, tenantKey, workspace);
-  return created;
+}
+
+/**
+ * Loads curated sample retail stock into an authenticated merchant's store for 1-click evaluation.
+ */
+export async function seedSampleStoreForMerchant(
+  mode: TenantMode,
+  userId: string
+): Promise<{ addedCount: number; items: InventoryItem[] }> {
+  return mutateTenantWorkspace(mode, userId, (workspace) => {
+    const sampleItems = createDemoInventory();
+    const existingNames = new Set(workspace.items.map((i) => i.name.toLowerCase()));
+    const freshItems = sampleItems
+      .filter((s) => !existingNames.has(s.name.toLowerCase()))
+      .map((s) => ({
+        ...s,
+        id: `sample-${crypto.randomUUID().slice(0, 8)}`,
+      }));
+
+    if (freshItems.length === 0) {
+      return { result: { addedCount: 0, items: workspace.items }, changed: false };
+    }
+
+    workspace.items.unshift(...freshItems);
+    appendActivity(
+      workspace,
+      'imported',
+      `Loaded ${freshItems.length} curated sample products for quick evaluation.`
+    );
+    return { result: { addedCount: freshItems.length, items: workspace.items }, changed: true };
+  });
 }
 
 export async function updateInventoryItem(
@@ -587,29 +462,29 @@ export async function updateInventoryItem(
   itemId: string,
   input: ValidatedInventoryInput
 ): Promise<InventoryItem | null> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  const index = workspace.items.findIndex((i) => i.id === itemId);
-  if (index === -1) return null;
+  return mutateTenantWorkspace(mode, userId, (workspace) => {
+    const index = workspace.items.findIndex((i) => i.id === itemId);
+    if (index === -1) return { result: null, changed: false };
 
-  const existing = workspace.items[index];
-  const updated: InventoryItem = {
-    ...existing,
-    ...input,
-    id: existing.id,
-    createdAt: existing.createdAt,
-    updatedAt: new Date().toISOString(),
-  };
+    const existing = workspace.items[index];
+    const now = new Date().toISOString();
+    const updated: InventoryItem = {
+      ...existing,
+      ...input,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: now,
+    };
 
-  workspace.items[index] = updated;
-  workspace.activities.unshift({
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    action: 'updated',
-    summary: `Updated "${updated.name}" (Qty: ${updated.quantity}, ₹${updated.unitPrice}).`,
-    timestamp: updated.updatedAt,
+    workspace.items[index] = updated;
+    appendActivity(
+      workspace,
+      'updated',
+      `Updated "${updated.name}" (Qty: ${updated.quantity}, ₹${updated.unitPrice}).`,
+      now
+    );
+    return { result: updated, changed: true };
   });
-  workspace.activities = workspace.activities.slice(0, 25);
-  await persistWorkspace(mode, tenantKey, workspace);
-  return updated;
 }
 
 export async function adjustInventoryStock(
@@ -619,45 +494,47 @@ export async function adjustInventoryStock(
   action: 'sell' | 'restock',
   amount: number
 ): Promise<{ item?: InventoryItem; error?: string; status?: number }> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  const index = workspace.items.findIndex((i) => i.id === itemId);
-  if (index === -1) {
-    return { error: 'Inventory item not found.', status: 404 };
-  }
+  return mutateTenantWorkspace<{ item?: InventoryItem; error?: string; status?: number }>(
+    mode,
+    userId,
+    (workspace) => {
+    const index = workspace.items.findIndex((i) => i.id === itemId);
+    if (index === -1) {
+      return { result: { error: 'Inventory item not found.', status: 404 }, changed: false };
+    }
 
-  const existing = workspace.items[index];
-  if (action === 'sell' && amount > existing.quantity) {
-    return {
-      error: `Cannot sell ${amount} unit(s) — only ${existing.quantity} unit(s) currently on shelf.`,
-      status: 400,
+    const existing = workspace.items[index];
+    if (action === 'sell' && amount > existing.quantity) {
+      return {
+        result: {
+          error: `Cannot sell ${amount} unit(s) — only ${existing.quantity} unit(s) currently on shelf.`,
+          status: 400,
+        },
+        changed: false,
+      };
+    }
+
+    const nextQuantity =
+      action === 'sell' ? existing.quantity - amount : existing.quantity + amount;
+    const now = new Date().toISOString();
+    const updated: InventoryItem = {
+      ...existing,
+      quantity: nextQuantity,
+      updatedAt: now,
     };
-  }
 
-  const nextQuantity =
-    action === 'sell' ? existing.quantity - amount : existing.quantity + amount;
-  const now = new Date().toISOString();
-
-  const updated: InventoryItem = {
-    ...existing,
-    quantity: nextQuantity,
-    updatedAt: now,
-  };
-
-  workspace.items[index] = updated;
-  const hitLowStock = action === 'sell' && nextQuantity <= existing.minThreshold;
-  workspace.activities.unshift({
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    action: 'updated',
-    summary:
+    workspace.items[index] = updated;
+    const hitLowStock = action === 'sell' && nextQuantity <= existing.minThreshold;
+    appendActivity(
+      workspace,
+      'updated',
       action === 'sell'
         ? `Sold ${amount} unit(s) of "${updated.name}" (${nextQuantity} left${hitLowStock ? ' • Low Stock triggered' : ''}).`
         : `Restocked +${amount} unit(s) of "${updated.name}" (${nextQuantity} in stock).`,
-    timestamp: now,
+      now
+    );
+    return { result: { item: updated }, changed: true };
   });
-  workspace.activities = workspace.activities.slice(0, 25);
-  await persistWorkspace(mode, tenantKey, workspace);
-
-  return { item: updated };
 }
 
 export async function deleteInventoryItem(
@@ -665,20 +542,14 @@ export async function deleteInventoryItem(
   userId: string,
   itemId: string
 ): Promise<boolean> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  const target = workspace.items.find((i) => i.id === itemId);
-  if (!target) return false;
+  return mutateTenantWorkspace(mode, userId, (workspace) => {
+    const target = workspace.items.find((i) => i.id === itemId);
+    if (!target) return { result: false, changed: false };
 
-  workspace.items = workspace.items.filter((i) => i.id !== itemId);
-  workspace.activities.unshift({
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    action: 'deleted',
-    summary: `Removed "${target.name}" from inventory.`,
-    timestamp: new Date().toISOString(),
+    workspace.items = workspace.items.filter((i) => i.id !== itemId);
+    appendActivity(workspace, 'deleted', `Removed "${target.name}" from inventory.`);
+    return { result: true, changed: true };
   });
-  workspace.activities = workspace.activities.slice(0, 25);
-  await persistWorkspace(mode, tenantKey, workspace);
-  return true;
 }
 
 export async function addCustomBundle(
@@ -686,43 +557,42 @@ export async function addCustomBundle(
   userId: string,
   input: { title: string; itemIds: string[]; discountPercent: number }
 ): Promise<CustomBundle> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  const selectedItems = input.itemIds
-    .map((id) => workspace.items.find((i) => i.id === id))
-    .filter((x): x is InventoryItem => Boolean(x));
+  return mutateTenantWorkspace(mode, userId, (workspace) => {
+    const selectedItems = input.itemIds
+      .map((id) => workspace.items.find((i) => i.id === id))
+      .filter((x): x is InventoryItem => Boolean(x));
 
-  if (selectedItems.length < 2) {
-    throw new Error('At least 2 valid inventory items are required for a custom bundle.');
-  }
+    if (selectedItems.length < 2) {
+      throw new Error('INVALID_BUNDLE_ITEMS');
+    }
 
-  const originalTotal =
-    Math.round(selectedItems.reduce((sum, item) => sum + item.unitPrice, 0) * 100) / 100;
-  const bundlePrice = Math.max(
-    1,
-    Math.round(originalTotal * (1 - input.discountPercent / 100))
-  );
+    const originalTotal =
+      Math.round(selectedItems.reduce((sum, item) => sum + item.unitPrice, 0) * 100) / 100;
+    const bundlePrice = Math.max(
+      1,
+      Math.round(originalTotal * (1 - input.discountPercent / 100))
+    );
 
-  const bundle: CustomBundle = {
-    id: `custom-${crypto.randomUUID().slice(0, 8)}`,
-    title: input.title,
-    itemIds: selectedItems.map((i) => i.id),
-    itemNames: selectedItems.map((i) => i.name),
-    originalTotal,
-    discountPercent: input.discountPercent,
-    bundlePrice,
-    createdAt: new Date().toISOString(),
-  };
+    const bundle: CustomBundle = {
+      id: `custom-${crypto.randomUUID().slice(0, 8)}`,
+      title: input.title,
+      itemIds: selectedItems.map((i) => i.id),
+      itemNames: selectedItems.map((i) => i.name),
+      originalTotal,
+      discountPercent: input.discountPercent,
+      bundlePrice,
+      createdAt: new Date().toISOString(),
+    };
 
-  workspace.customBundles.unshift(bundle);
-  workspace.activities.unshift({
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    action: 'promo_created',
-    summary: `Created custom bundle "${bundle.title}" (${bundle.discountPercent}% OFF).`,
-    timestamp: bundle.createdAt,
+    workspace.customBundles.unshift(bundle);
+    appendActivity(
+      workspace,
+      'promo_created',
+      `Created custom bundle "${bundle.title}" (${bundle.discountPercent}% OFF).`,
+      bundle.createdAt
+    );
+    return { result: bundle, changed: true };
   });
-  workspace.activities = workspace.activities.slice(0, 25);
-  await persistWorkspace(mode, tenantKey, workspace);
-  return bundle;
 }
 
 export async function deleteCustomBundle(
@@ -730,25 +600,24 @@ export async function deleteCustomBundle(
   userId: string,
   bundleId: string
 ): Promise<boolean> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  const before = workspace.customBundles.length;
-  workspace.customBundles = workspace.customBundles.filter((b) => b.id !== bundleId);
-  if (workspace.customBundles.length === before) return false;
-  await persistWorkspace(mode, tenantKey, workspace);
-  return true;
+  return mutateTenantWorkspace(mode, userId, (workspace) => {
+    const before = workspace.customBundles.length;
+    workspace.customBundles = workspace.customBundles.filter((b) => b.id !== bundleId);
+    if (workspace.customBundles.length === before) return { result: false, changed: false };
+    return { result: true, changed: true };
+  });
 }
 
 export async function resetDemoWorkspace(userId: string): Promise<TenantWorkspace> {
-  const tenantKey = getTenantStorageKey('demo', userId);
-  const fresh: TenantWorkspace = {
-    profile: createDemoProfile(tenantKey),
-    items: createDemoInventory(),
-    customBundles: createDemoCustomBundles(),
-    activities: createDemoActivities(),
-    dismissedNotificationIds: [],
-  };
-  await persistWorkspace('demo', tenantKey, fresh);
-  return fresh;
+  return mutateTenantWorkspace('demo', userId, (workspace, tenantKey) => {
+    const fresh = createInitialWorkspace('demo', tenantKey);
+    workspace.profile = fresh.profile;
+    workspace.items = fresh.items;
+    workspace.customBundles = fresh.customBundles;
+    workspace.activities = fresh.activities;
+    workspace.dismissedNotificationIds = [];
+    return { result: fresh, changed: true };
+  });
 }
 
 export async function recordActivity(
@@ -757,15 +626,10 @@ export async function recordActivity(
   action: ActivityLog['action'],
   summary: string
 ): Promise<void> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  workspace.activities.unshift({
-    id: `act-${crypto.randomUUID().slice(0, 8)}`,
-    action,
-    summary,
-    timestamp: new Date().toISOString(),
+  await mutateTenantWorkspace(mode, userId, (workspace) => {
+    appendActivity(workspace, action, summary);
+    return { result: undefined, changed: true };
   });
-  workspace.activities = workspace.activities.slice(0, 25);
-  await persistWorkspace(mode, tenantKey, workspace);
 }
 
 export async function dismissNotification(
@@ -773,13 +637,18 @@ export async function dismissNotification(
   userId: string,
   notificationId: string
 ): Promise<void> {
-  const { tenantKey, workspace } = await ensureTenantWorkspace(mode, userId);
-  if (!workspace.dismissedNotificationIds.includes(notificationId)) {
+  await mutateTenantWorkspace(mode, userId, (workspace) => {
+    if (workspace.dismissedNotificationIds.includes(notificationId)) {
+      return { result: undefined, changed: false };
+    }
     workspace.dismissedNotificationIds.push(notificationId);
-    await persistWorkspace(mode, tenantKey, workspace);
-  }
+    return { result: undefined, changed: true };
+  });
 }
 
+/**
+ * Derives actionable in-app notifications from live triage state and recent store activity.
+ */
 export function buildLiveNotifications(
   items: InventoryItem[],
   activities: ActivityLog[],

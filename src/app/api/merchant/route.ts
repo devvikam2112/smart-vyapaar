@@ -6,7 +6,7 @@ import {
   getMerchantWorkspace,
   updateMerchantProfile,
 } from '@/lib/db/repository';
-import { merchantProfileSchema } from '@/lib/validation/inventory';
+import { merchantPatchSchema, merchantProfileSchema } from '@/lib/validation/inventory';
 
 export async function GET(request: Request) {
   const guard = await requireApiSession(request);
@@ -52,29 +52,30 @@ export async function PATCH(request: Request) {
   if ('errorResponse' in guard) return guard.errorResponse;
   const { session } = guard;
 
-  let body: { dismissNotificationId?: string; preferredLanguage?: 'en' | 'hi' | 'mr' };
+  let body: unknown;
   try {
-    body = (await request.json()) as {
-      dismissNotificationId?: string;
-      preferredLanguage?: 'en' | 'hi' | 'mr';
-    };
+    body = await request.json();
   } catch {
     return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
   }
 
-  if (body.dismissNotificationId) {
-    await dismissNotification(session.mode, session.id, body.dismissNotificationId);
+  const parsed = merchantPatchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || 'Invalid patch payload.' },
+      { status: 400 }
+    );
   }
 
-  if (
-    body.preferredLanguage === 'en' ||
-    body.preferredLanguage === 'hi' ||
-    body.preferredLanguage === 'mr'
-  ) {
+  if (parsed.data.dismissNotificationId) {
+    await dismissNotification(session.mode, session.id, parsed.data.dismissNotificationId);
+  }
+
+  if (parsed.data.preferredLanguage) {
     const ws = await getMerchantWorkspace(session.mode, session.id);
     await updateMerchantProfile(session.mode, session.id, {
       ...ws.profile,
-      preferredLanguage: body.preferredLanguage,
+      preferredLanguage: parsed.data.preferredLanguage,
     });
   }
 

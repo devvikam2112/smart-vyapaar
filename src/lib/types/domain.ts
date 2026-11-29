@@ -10,14 +10,13 @@ export type BusinessCategory =
 export type SupportedLanguage = 'en' | 'hi' | 'mr';
 
 export type PromoTone =
-  | 'professional'
   | 'friendly'
-  | 'attractive'
   | 'urgent'
   | 'festive'
+  | 'formal'
+  | 'professional'
+  | 'attractive'
   | 'local';
-
-export type PromoChannel = 'whatsapp' | 'signboard' | 'advertisement' | 'caption';
 
 export type PriorityLevel = 'critical' | 'high' | 'medium' | 'low';
 
@@ -151,7 +150,15 @@ export interface GeneratedPromoContent {
 
 export interface ActivityLog {
   id: string;
-  action: 'added' | 'updated' | 'deleted' | 'imported' | 'triage_run' | 'promo_created' | 'sheets_exported' | 'profile_updated';
+  action:
+    | 'added'
+    | 'updated'
+    | 'deleted'
+    | 'imported'
+    | 'triage_run'
+    | 'promo_created'
+    | 'sheets_exported'
+    | 'profile_updated';
   summary: string;
   timestamp: string;
 }
@@ -182,6 +189,7 @@ export interface DashboardMetrics {
   totalProducts: number;
   totalQuantity: number;
   totalValuation: number;
+  healthyCount: number;
   expiringCount: number;
   expiredCount: number;
   lowStockCount: number;

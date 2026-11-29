@@ -1,18 +1,24 @@
 import { Type } from '@google/genai';
 import { z } from 'zod';
-import { isGeminiConfigured } from '@/lib/config/env';
 import { generateGeminiWithFallback } from '@/lib/ai/client';
-import { formatINR } from '@/lib/format/indian';
-import { sanitizeText } from '@/lib/validation/inventory';
+import { buildDeterministicPromo, type PromoContextParams } from '@/lib/ai/fallback';
+import {
+  buildPromoPromptPayload,
+  buildTriagePromptPayload,
+  PROMO_SYSTEM_INSTRUCTION,
+  TRIAGE_SYSTEM_INSTRUCTION,
+} from '@/lib/ai/prompts';
+import { isGeminiConfigured } from '@/lib/config/env';
+import { sanitizeText } from '@/lib/security/sanitize';
 import type {
   GeneratedPromoContent,
   InventoryItem,
   MerchantProfile,
-  PromoTone,
   SmartBundleRecommendation,
-  SupportedLanguage,
   TriageReport,
 } from '@/lib/types/domain';
+
+export { buildDeterministicPromo, type PromoContextParams };
 
 const aiTriageSchema = z.object({
   aiSummary: z.string().min(10).max(500),
@@ -50,16 +56,26 @@ const aiPromoSchema = z.object({
   shortCaption: z.string().min(5).max(240),
 });
 
+/**
+ * Validates Gemini stock triage JSON output against a strict Zod schema.
+ */
 export function validateAiTriageOutput(rawJson: string) {
   const parsed = JSON.parse(rawJson);
   return aiTriageSchema.parse(parsed);
 }
 
+/**
+ * Validates Gemini promo JSON output against a strict Zod schema.
+ */
 export function validateAiPromoOutput(rawJson: string) {
   const parsed = JSON.parse(rawJson);
   return aiPromoSchema.parse(parsed);
 }
 
+/**
+ * Enriches deterministic triage calculations with Google Gemini retail insights and bundle suggestions.
+ * Falls back cleanly to deterministic triage on timeout, invalid JSON, or missing credentials.
+ */
 export async function enhanceTriageWithGemini(
   items: InventoryItem[],
   deterministicReport: TriageReport,
@@ -70,28 +86,11 @@ export async function enhanceTriageWithGemini(
   }
 
   try {
-    const compactItems = items.slice(0, 35).map((i) => ({
-      id: i.id,
-      name: i.name,
-      category: i.category,
-      qty: i.quantity,
-      priceInr: i.unitPrice,
-      date: i.expiryOrRestockDate,
-      dateType: i.dateType,
-      minThreshold: i.minThreshold,
-    }));
-
-    const prompt = [
-      `You are SmartVyapaar AI Retail Advisor for an Indian shop "${sanitizeText(profile.businessName, 80)}" (${profile.businessCategory}) in ${sanitizeText(profile.shopLocation, 80)}.`,
-      `Deterministic calculations already flagged ${deterministicReport.urgentClearance.length} clearance items and ${deterministicReport.restockAlerts.length} restock alerts.`,
-      `Inventory snapshot (use ONLY these exact itemIds): ${JSON.stringify(compactItems)}`,
-      `Flagged clearance IDs: ${JSON.stringify(deterministicReport.urgentClearance.map((c) => c.itemId))}`,
-      `Provide practical, concise Indian retail guidance: an executive summary, 3 insights, sharper action tips for flagged clearance items, and up to 3 smart product bundles using ONLY valid itemIds from the snapshot.`,
-    ].join('\n');
-
+    const prompt = buildTriagePromptPayload(items, deterministicReport, profile);
     const response = await generateGeminiWithFallback({
       contents: prompt,
       config: {
+        systemInstruction: TRIAGE_SYSTEM_INSTRUCTION,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -149,9 +148,8 @@ export async function enhanceTriageWithGemini(
         .filter((x): x is InventoryItem => Boolean(x));
       if (matchedItems.length < 2) continue;
 
-      const originalTotal = Math.round(
-        matchedItems.reduce((sum, x) => sum + x.unitPrice, 0) * 100
-      ) / 100;
+      const originalTotal =
+        Math.round(matchedItems.reduce((sum, x) => sum + x.unitPrice, 0) * 100) / 100;
       const discountPercent = Math.round(Math.min(50, Math.max(5, b.discountPercent)));
       const suggestedBundlePrice = Math.max(
         1,
@@ -159,7 +157,7 @@ export async function enhanceTriageWithGemini(
       );
 
       aiBundles.push({
-        id: `ai-bundle-${matchedItems.map((m) => m.id).join('-')}`,
+        id: `ai-bundle-${matchedItems.map((m) => m.id).join('--')}`,
         title: sanitizeText(b.title, 100),
         itemIds: matchedItems.map((m) => m.id),
         itemNames: matchedItems.map((m) => m.name),
@@ -186,117 +184,10 @@ export async function enhanceTriageWithGemini(
   }
 }
 
-export interface PromoContextParams {
-  productName: string;
-  originalPrice: number;
-  discountedPrice: number;
-  discountPercent: number;
-  bundleItems?: string[];
-  promotionType: 'clearance' | 'bundle' | 'restock_arrival' | 'festival_offer';
-  language: SupportedLanguage;
-  tone: PromoTone;
-  shopName: string;
-  shopLocation: string;
-  includeMapsLink?: boolean;
-  shopMapsUrl?: string;
-}
-
-export function buildDeterministicPromo(params: PromoContextParams): GeneratedPromoContent {
-  const {
-    productName,
-    originalPrice,
-    discountedPrice,
-    discountPercent,
-    bundleItems,
-    language,
-    tone,
-    shopName,
-    shopLocation,
-    includeMapsLink,
-    shopMapsUrl,
-  } = params;
-
-  const orig = formatINR(originalPrice);
-  const offer = formatINR(discountedPrice);
-  const bundleLabel = bundleItems && bundleItems.length >= 2 ? bundleItems.join(' + ') : productName;
-  const mapsLineEn = includeMapsLink && shopMapsUrl ? `\n🗺️ Visit Shop: ${shopMapsUrl}` : '';
-  const mapsLineHi = includeMapsLink && shopMapsUrl ? `\n🗺️ दुकान का पता (Google Maps): ${shopMapsUrl}` : '';
-  const mapsLineMr = includeMapsLink && shopMapsUrl ? `\n🗺️ दुकानाचा पत्ता (Google Maps): ${shopMapsUrl}` : '';
-
-  if (language === 'hi') {
-    const urgencyTag =
-      tone === 'urgent'
-        ? 'आज ही आख़िरी मौका!'
-        : tone === 'festive'
-          ? 'त्योहार स्पेशल ऑफर!'
-          : tone === 'local'
-            ? 'आपके अपने मोहल्ले की दुकान से खास ऑफर!'
-            : 'सीमित समय के लिए विशेष बचत!';
-
-    return {
-      whatsappMessage: `🛍️ *${shopName}* (${shopLocation})\n✨ *${urgencyTag}*\n\n*${productName}* पर पाएं शानदार *${discountPercent}% की छूट*!\n💰 पहले: ~${orig}~ ➡️ अब सिर्फ *${offer}*\n\n📍 आज ही हमारी दुकान पर आएं या व्हाट्सएप पर ऑर्डर बुक करें। स्टॉक सीमित है!${mapsLineHi}`,
-      advertisementCopy: `${shopName} लेकर आया है ${productName} पर ${discountPercent}% की बचत। सिर्फ ${offer} में ताज़ा और भरोसेमंद क्वालिटी — आज ही ${shopLocation} स्टोर पर पधारें।`,
-      clearanceAnnouncement: `⚡ क्लीयरेंस सेल: ${productName} अब ${discountPercent}% छूट के साथ मात्र ${offer} में उपलब्ध है। पहले आएं, पहले पाएं!`,
-      bundlePromo: `🎁 स्मार्ट कॉम्बो ऑफर: ${bundleLabel} एक साथ लें और ${discountPercent}% बचाएं — सिर्फ ${offer} में!`,
-      signboardHeadline: `${discountPercent}% OFF • ${productName}`,
-      signboardSubtext: `खास दाम: ${offer} (MRP ${orig}) | ${shopName}`,
-      shortCaption: `${productName} सिर्फ ${offer} में! ${discountPercent}% बचत — ${shopName}, ${shopLocation}।`,
-      language,
-      tone,
-      aiPowered: false,
-      generatedAt: new Date().toISOString(),
-    };
-  }
-
-  if (language === 'mr') {
-    const urgencyTag =
-      tone === 'urgent'
-        ? 'फक्त आजच संधी!'
-        : tone === 'festive'
-          ? 'सणासुदीची खास ऑफर!'
-          : tone === 'local'
-            ? 'तुमच्या घरगुती दुकानातून खास बचत!'
-            : 'मर्यादित काळासाठी विशेष सवलत!';
-
-    return {
-      whatsappMessage: `🛍️ *${shopName}* (${shopLocation})\n✨ *${urgencyTag}*\n\n*${productName}* वर मिळवा थेट *${discountPercent}% सूट*!\n💰 पूर्वी: ~${orig}~ ➡️ आता फक्त *${offer}*\n\n📍 आजच दुकानात भेट द्या किंवा WhatsApp वर ऑर्डर नोंदवा. मर्यादित स्टॉक!${mapsLineMr}`,
-      advertisementCopy: `${shopName} मध्ये ${productName} वर ${discountPercent}% खास सवलत! केवळ ${offer} मध्ये दर्जेदार व ताजा माल — आजच ${shopLocation} येथे या.`,
-      clearanceAnnouncement: `⚡ क्लिअरन्स ऑफर: ${productName} आता ${discountPercent}% सवलतीत फक्त ${offer} मध्ये! स्टॉक संपेपर्यंतच लागू.`,
-      bundlePromo: `🎁 स्मार्ट कॉम्बो डील: ${bundleLabel} एकत्र घ्या आणि ${discountPercent}% वाचवा — फक्त ${offer}!`,
-      signboardHeadline: `${discountPercent}% सूट • ${productName}`,
-      signboardSubtext: `खास किंमत: ${offer} (पूर्वी ${orig}) | ${shopName}`,
-      shortCaption: `${productName} फक्त ${offer} मध्ये! ${discountPercent}% बचत — ${shopName}, ${shopLocation}.`,
-      language,
-      tone,
-      aiPowered: false,
-      generatedAt: new Date().toISOString(),
-    };
-  }
-
-  const toneLead: Record<PromoTone, string> = {
-    professional: 'Neighborhood Value Update',
-    friendly: 'Warm Greetings from Your Local Store',
-    attractive: 'Unbeatable Neighborhood Savings',
-    urgent: 'Today-Only Flash Clearance',
-    festive: 'Festive Family Savings Offer',
-    local: 'Apna Mohalla Special Deal',
-  };
-
-  return {
-    whatsappMessage: `🛍️ *${shopName}* (${shopLocation})\n✨ *${toneLead[tone]}!*\n\nSave *${discountPercent}% OFF* on *${productName}* today!\n💰 Was: ~${orig}~ ➡️ Now Only *${offer}*\n\n📍 Walk in at ${shopLocation} or reply to reserve your pack before stock runs out!${mapsLineEn}`,
-    advertisementCopy: `${toneLead[tone]} at ${shopName}: Get ${productName} for just ${offer} (${discountPercent}% off MRP ${orig}). Fresh neighborhood stock available while supplies last at ${shopLocation}.`,
-    clearanceAnnouncement: `⚡ Clearance Alert: ${productName} is now ${discountPercent}% OFF at ${offer} (down from ${orig}). Hurry — limited counter stock!`,
-    bundlePromo: `🎁 Smart Combo Deal: Grab ${bundleLabel} together for just ${offer} and save ${discountPercent}% on your basket!`,
-    signboardHeadline: `${discountPercent}% OFF — ${productName}`,
-    signboardSubtext: `Today Only: ${offer} (MRP ${orig}) • ${shopName}`,
-    shortCaption: `Fresh deal at ${shopName}: ${productName} at ${offer} (${discountPercent}% OFF)!`,
-    language,
-    tone,
-    aiPowered: false,
-    generatedAt: new Date().toISOString(),
-  };
-}
-
+/**
+ * Generates localized WhatsApp & Counter Poster promotional copy via Gemini with Zod validation
+ * and deterministic rule-based fallback.
+ */
 export async function generatePromoWithGemini(
   params: PromoContextParams
 ): Promise<GeneratedPromoContent> {
@@ -305,31 +196,12 @@ export async function generatePromoWithGemini(
     return fallback;
   }
 
-  const languageNames: Record<SupportedLanguage, string> = {
-    en: 'English',
-    hi: 'Hindi (written naturally in Devanagari script)',
-    mr: 'Marathi (written naturally in Devanagari script)',
-  };
-
   try {
-    const prompt = [
-      `You are a hyperlocal Indian retail copywriter for "${sanitizeText(params.shopName, 80)}" located in "${sanitizeText(params.shopLocation, 80)}".`,
-      `Write promotional copy in ${languageNames[params.language]} with a "${params.tone}" marketing tone.`,
-      `Offer details:`,
-      `- Promotion Type: ${params.promotionType}`,
-      `- Product / Bundle: ${sanitizeText(params.productName, 100)}`,
-      params.bundleItems?.length ? `- Bundle Items: ${params.bundleItems.join(', ')}` : '',
-      `- Original Price: ${formatINR(params.originalPrice)}`,
-      `- Discount: ${params.discountPercent}%`,
-      `- Offer Price: ${formatINR(params.discountedPrice)}`,
-      `Requirements: Concise, authentic Indian local commerce style, ready for WhatsApp broadcasts and printed counter signboards. Do not invent fake prices or unverified claims.`,
-    ]
-      .filter(Boolean)
-      .join('\n');
-
+    const prompt = buildPromoPromptPayload(params);
     const response = await generateGeminiWithFallback({
       contents: prompt,
       config: {
+        systemInstruction: PROMO_SYSTEM_INSTRUCTION,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -358,7 +230,12 @@ export async function generatePromoWithGemini(
     if (!response.text) return fallback;
     const validated = validateAiPromoOutput(response.text);
     let whatsappMessage = sanitizeText(validated.whatsappMessage, 1000);
-    if (params.includeMapsLink && params.shopMapsUrl && !whatsappMessage.includes('maps.google.com') && !whatsappMessage.includes('google.com/maps')) {
+    if (
+      params.includeMapsLink &&
+      params.shopMapsUrl &&
+      !whatsappMessage.includes('maps.google.com') &&
+      !whatsappMessage.includes('google.com/maps')
+    ) {
       const label =
         params.language === 'hi'
           ? 'दुकान लोकेशन'

@@ -20,7 +20,7 @@ export default function PrivacyPage() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
+      <main id="main-content" className="max-w-4xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
         <article className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-10 space-y-6">
           <div className="flex items-center gap-2.5 text-[#15803D]">
             <ShieldCheck className="w-6 h-6" aria-hidden="true" />

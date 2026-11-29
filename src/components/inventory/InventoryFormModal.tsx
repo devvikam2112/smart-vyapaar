@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { X } from 'lucide-react';
+import { useFocusTrap } from '@/components/ui/useFocusTrap';
 import type { InventoryItem } from '@/lib/types/domain';
 
 export interface InventoryFormState {
@@ -38,14 +39,8 @@ export function InventoryFormModal({
   onClose,
   onSubmit,
 }: InventoryFormModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  const modalRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(open, modalRef, onClose);
 
   if (!open) return null;
 
@@ -56,7 +51,11 @@ export function InventoryFormModal({
       aria-modal="true"
       aria-labelledby="product-modal-title"
     >
-      <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div
+        ref={modalRef}
+        tabIndex={-1}
+        className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden"
+      >
         <div className="px-6 py-4 bg-[#0B2545] text-white flex items-center justify-between">
           <h2 id="product-modal-title" className="text-lg font-bold">
             {editingItem ? 'Edit Product' : 'Add New Product'}

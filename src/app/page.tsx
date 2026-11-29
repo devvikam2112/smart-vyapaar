@@ -8,7 +8,6 @@ import {
   ArrowRight,
   BarChart3,
   Bot,
-  CheckCircle2,
   FileSpreadsheet,
   FlaskConical,
   Languages,
@@ -240,7 +239,7 @@ export default function LandingPage() {
         <section className="relative overflow-hidden bg-gradient-to-br from-[#EAFBF1] via-[#F5FCF8] to-white border-b border-emerald-100">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-20 grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             <div className="lg:col-span-7 space-y-6">
-              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100 border border-emerald-200 px-4 py-1.5 text-xs font-bold text-[#15803D]">
+              <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100 border border-emerald-200 px-4 py-1.5 text-xs font-bold text-emerald-800">
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{OFFICIAL_TAGLINE}</span>
               </div>
@@ -271,7 +270,7 @@ export default function LandingPage() {
                   value={quickQuery}
                   onChange={(e) => setQuickQuery(e.target.value)}
                   placeholder="Try: expiring milk, restock alerts, Hindi WhatsApp promo..."
-                  className="flex-1 bg-transparent text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none min-w-0"
+                  className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-600 focus:outline-none min-w-0"
                 />
                 <button
                   type="submit"
@@ -378,7 +377,7 @@ export default function LandingPage() {
                       </p>
                     </div>
                   </div>
-                  <span className="rounded-full bg-emerald-100 text-[#15803D] px-3 py-1 text-[11px] font-bold shrink-0">
+                  <span className="rounded-full bg-emerald-100 text-emerald-800 px-3 py-1 text-xs font-bold shrink-0">
                     Counter Ready
                   </span>
                 </div>
@@ -391,7 +390,7 @@ export default function LandingPage() {
         <section id="categories" className="py-16 bg-white border-b border-slate-100">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div className="text-center max-w-2xl mx-auto space-y-2.5">
-              <span className="inline-block rounded-full bg-emerald-100 text-[#15803D] px-3.5 py-1 text-xs font-bold uppercase tracking-wider">
+              <span className="inline-block rounded-full bg-emerald-100 text-emerald-800 px-3.5 py-1 text-xs font-bold uppercase tracking-wider">
                 Indian Retail Categories
               </span>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0B2545]">
@@ -429,7 +428,7 @@ export default function LandingPage() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-2">
-                <span className="inline-block rounded-full bg-emerald-100 text-[#15803D] px-3.5 py-1 text-xs font-bold uppercase tracking-wider">
+                <span className="inline-block rounded-full bg-emerald-100 text-emerald-800 px-3.5 py-1 text-xs font-bold uppercase tracking-wider">
                   Live Demo Preview
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0B2545]">
@@ -486,7 +485,7 @@ export default function LandingPage() {
         <section id="features" className="py-16 lg:py-20 bg-white">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div className="text-center max-w-2xl mx-auto space-y-2.5">
-              <span className="inline-block rounded-full bg-emerald-100 text-[#15803D] px-3.5 py-1 text-xs font-bold uppercase tracking-wider">
+              <span className="inline-block rounded-full bg-emerald-100 text-emerald-800 px-3.5 py-1 text-xs font-bold uppercase tracking-wider">
                 Platform Capabilities
               </span>
               <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0B2545]">

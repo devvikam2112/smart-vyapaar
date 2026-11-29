@@ -3,8 +3,50 @@
 import React from 'react';
 import { Download, Printer, Tag } from 'lucide-react';
 import { formatIndianDate, formatINR, getTodayIsoDate } from '@/lib/format/indian';
+import type { SupportedLanguage } from '@/lib/types/domain';
 
 export type PosterTheme = 'dukaan' | 'festive' | 'minimal';
+
+const POSTER_COPY: Record<
+  SupportedLanguage,
+  {
+    counterBadge: string;
+    offWord: string;
+    mrpWord: string;
+    nowWord: string;
+    footerNote: string;
+    validLabel: string;
+    verifiedDeal: string;
+  }
+> = {
+  en: {
+    counterBadge: "Today's Counter Special",
+    offWord: 'OFF',
+    mrpWord: 'MRP',
+    nowWord: 'NOW',
+    footerNote: 'ASK AT BILLING COUNTER • LIMITED STOCK',
+    validLabel: 'Valid',
+    verifiedDeal: 'SmartVyapaar Verified Deal',
+  },
+  hi: {
+    counterBadge: 'आज का काउंटर स्पेशल ऑफर',
+    offWord: 'छूट',
+    mrpWord: 'पहले दाम',
+    nowWord: 'अब',
+    footerNote: 'बिलिंग काउंटर पर पूछें • स्टॉक सीमित है',
+    validLabel: 'मान्य',
+    verifiedDeal: 'SmartVyapaar सत्यापित ऑफर',
+  },
+  mr: {
+    counterBadge: 'आजचा काउंटर स्पेशल ऑफर',
+    offWord: 'सूट',
+    mrpWord: 'पूर्वी दर',
+    nowWord: 'फक्त',
+    footerNote: 'बिलिंग काउंटरवर विचारा • मर्यादित स्टॉक',
+    validLabel: 'वैध',
+    verifiedDeal: 'SmartVyapaar प्रमाणित ऑफर',
+  },
+};
 
 function downloadPosterPng(params: {
   shopName: string;
@@ -15,6 +57,7 @@ function downloadPosterPng(params: {
   originalPrice: number;
   offerPrice: number;
   theme: PosterTheme;
+  language: SupportedLanguage;
 }) {
   const canvas = document.createElement('canvas');
   canvas.width = 1000;
@@ -22,6 +65,7 @@ function downloadPosterPng(params: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
+  const copy = POSTER_COPY[params.language];
   const palettes: Record<
     PosterTheme,
     { bg1: string; bg2: string; accent: string; pill: string; text: string; sub: string }
@@ -30,7 +74,7 @@ function downloadPosterPng(params: {
       bg1: '#0B2545',
       bg2: '#0D4433',
       accent: '#22C55E',
-      pill: '#16A34A',
+      pill: '#15803D',
       text: '#FFFFFF',
       sub: '#D1FAE5',
     },
@@ -38,7 +82,7 @@ function downloadPosterPng(params: {
       bg1: '#5C1111',
       bg2: '#9A3412',
       accent: '#FBBF24',
-      pill: '#D97706',
+      pill: '#B45309',
       text: '#FFFBEB',
       sub: '#FDE68A',
     },
@@ -75,8 +119,8 @@ function downloadPosterPng(params: {
   ctx.roundRect(260, 215, 480, 130, 65);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 66px sans-serif';
-  ctx.fillText(`${params.discountPercent}% OFF`, 500, 302);
+  ctx.font = '900 64px sans-serif';
+  ctx.fillText(`${params.discountPercent}% ${copy.offWord}`, 500, 302);
 
   ctx.fillStyle = p.text;
   ctx.font = '800 54px sans-serif';
@@ -104,11 +148,11 @@ function downloadPosterPng(params: {
 
   ctx.fillStyle = '#CBD5E1';
   ctx.font = '600 30px sans-serif';
-  ctx.fillText(`MRP: ${formatINR(params.originalPrice)}`, 500, 765);
+  ctx.fillText(`${copy.mrpWord}: ${formatINR(params.originalPrice)}`, 500, 765);
 
   ctx.fillStyle = '#4ADE80';
   ctx.font = '900 84px sans-serif';
-  ctx.fillText(`NOW ${formatINR(params.offerPrice)}`, 500, 870);
+  ctx.fillText(`${copy.nowWord} ${formatINR(params.offerPrice)}`, 500, 870);
 
   ctx.fillStyle = p.sub;
   ctx.font = '600 28px sans-serif';
@@ -116,14 +160,10 @@ function downloadPosterPng(params: {
 
   ctx.fillStyle = p.accent;
   ctx.font = 'bold 26px sans-serif';
-  ctx.fillText('ASK AT BILLING COUNTER • LIMITED STOCK', 500, 1100);
+  ctx.fillText(copy.footerNote, 500, 1100);
   ctx.fillStyle = p.sub;
   ctx.font = '500 20px sans-serif';
-  ctx.fillText(
-    `SmartVyapaar Verified Deal • ${formatIndianDate(getTodayIsoDate())}`,
-    500,
-    1155
-  );
+  ctx.fillText(`${copy.verifiedDeal} • ${formatIndianDate(getTodayIsoDate())}`, 500, 1155);
 
   const link = document.createElement('a');
   link.download = 'smartvyapaar-counter-poster.png';
@@ -147,6 +187,7 @@ export function CounterPosterPreview(props: {
   discountPercent: number;
   originalPrice: number;
   discountedPrice: number;
+  language: SupportedLanguage;
   posterTheme: PosterTheme;
   setPosterTheme: (theme: PosterTheme) => void;
 }) {
@@ -158,9 +199,12 @@ export function CounterPosterPreview(props: {
     discountPercent,
     originalPrice,
     discountedPrice,
+    language,
     posterTheme,
     setPosterTheme,
   } = props;
+
+  const copy = POSTER_COPY[language];
 
   return (
     <section className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm space-y-4">
@@ -173,7 +217,11 @@ export function CounterPosterPreview(props: {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+          <div
+            role="group"
+            aria-label="Counter poster theme"
+            className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs"
+          >
             {(
               [
                 { id: 'dukaan', label: 'Dukaan' },
@@ -184,11 +232,12 @@ export function CounterPosterPreview(props: {
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={posterTheme === t.id}
                 onClick={() => setPosterTheme(t.id)}
                 className={`px-2.5 py-1 rounded-md font-semibold ${
                   posterTheme === t.id
                     ? 'bg-[#0B2545] text-white'
-                    : 'text-slate-600 hover:text-[#0B2545]'
+                    : 'text-slate-700 hover:text-[#0B2545]'
                 }`}
               >
                 {t.label}
@@ -208,6 +257,7 @@ export function CounterPosterPreview(props: {
                 originalPrice,
                 offerPrice: discountedPrice,
                 theme: posterTheme,
+                language,
               })
             }
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#166534]"
@@ -231,7 +281,7 @@ export function CounterPosterPreview(props: {
         className={`rounded-2xl border-4 p-6 sm:p-8 text-center space-y-5 shadow-lg ${POSTER_THEME_CLASSES[posterTheme]}`}
       >
         <div className="space-y-1">
-          <p className="text-xs font-bold uppercase tracking-[0.2em] opacity-85">
+          <p className="text-xs font-bold uppercase tracking-[0.2em] opacity-90">
             {shopName} • {shopLocation}
           </p>
           <span
@@ -242,13 +292,13 @@ export function CounterPosterPreview(props: {
             }`}
           >
             <Tag className="w-3.5 h-3.5" aria-hidden="true" />
-            Today&apos;s Counter Special
+            {copy.counterBadge}
           </span>
         </div>
 
-        <div className="inline-block rounded-2xl bg-[#16A34A] text-white px-7 py-2.5 shadow-md">
+        <div className="inline-block rounded-2xl bg-[#15803D] text-white px-7 py-2.5 shadow-md">
           <span className="text-3xl sm:text-4xl font-black tracking-tight">
-            {discountPercent}% OFF
+            {discountPercent}% {copy.offWord}
           </span>
         </div>
 
@@ -261,20 +311,22 @@ export function CounterPosterPreview(props: {
           className={`max-w-sm mx-auto rounded-2xl p-4 border ${
             posterTheme === 'minimal'
               ? 'bg-[#0B2545] text-white border-[#0B2545]'
-              : 'bg-black/25 border-white/20'
+              : 'bg-black/30 border-white/20'
           }`}
         >
-          <p className="text-xs uppercase tracking-wider opacity-75">
-            MRP <span className="line-through">{formatINR(originalPrice)}</span>
+          <p className="text-xs uppercase tracking-wider text-slate-200">
+            {copy.mrpWord} <span className="line-through">{formatINR(originalPrice)}</span>
           </p>
-          <p className="text-3xl sm:text-4xl font-black text-emerald-400 mt-0.5">
-            NOW {formatINR(discountedPrice)}
+          <p className="text-3xl sm:text-4xl font-black text-emerald-300 mt-0.5">
+            {copy.nowWord} {formatINR(discountedPrice)}
           </p>
         </div>
 
-        <div className="pt-2 border-t border-current/15 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold opacity-85">
-          <span>ASK AT BILLING COUNTER • LIMITED STOCK</span>
-          <span>Valid {formatIndianDate(getTodayIsoDate())}</span>
+        <div className="pt-2 border-t border-current/15 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold opacity-90">
+          <span>{copy.footerNote}</span>
+          <span>
+            {copy.validLabel} {formatIndianDate(getTodayIsoDate())}
+          </span>
         </div>
       </div>
     </section>

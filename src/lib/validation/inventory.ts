@@ -1,36 +1,18 @@
 import { z } from 'zod';
 import { parseFlexibleDateInput } from '@/lib/format/indian';
+import { sanitizeCsvCell, sanitizeText } from '@/lib/security/sanitize';
 import { verifyGSTIN, verifyPAN } from '@/lib/validation/taxId';
-import type { InventoryItem, BusinessCategory, SupportedLanguage, PromoTone } from '@/lib/types/domain';
+import type {
+  BusinessCategory,
+  InventoryItem,
+  PromoTone,
+  SupportedLanguage,
+} from '@/lib/types/domain';
 
-const CONTROL_CHARS_REGEX = /[\u0000-\u001F\u007F]/g;
-const HTML_TAG_REGEX = /<[^>]*>?/g;
-const DANGEROUS_PATTERNS = /(javascript:|data:text\/html|onerror\s*=|onload\s*=|<script)/gi;
+export { sanitizeCsvCell, sanitizeText };
 
-/**
- * Strips HTML tags, control characters, and common XSS/script injection patterns.
- */
-export function sanitizeText(input: unknown, maxLength = 200): string {
-  if (typeof input !== 'string') return '';
-  return input
-    .replace(CONTROL_CHARS_REGEX, ' ')
-    .replace(HTML_TAG_REGEX, '')
-    .replace(DANGEROUS_PATTERNS, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLength);
-}
-
-export function sanitizeCsvCell(value: string | number | undefined | null): string {
-  const raw = value === undefined || value === null ? '' : String(value);
-  const cleaned = raw.replace(/[\r\n]+/g, ' ').trim();
-  // Neutralize CSV formula injection (=, +, -, @, tab)
-  const safe = /^[=+\-@\t]/.test(cleaned) ? `'${cleaned}` : cleaned;
-  if (safe.includes(',') || safe.includes('"')) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
-}
+export const MAX_BULK_TEXT_CHARS = 50_000;
+export const MAX_BULK_ROWS = 150;
 
 export const inventoryItemInputSchema = z.object({
   name: z
@@ -43,12 +25,12 @@ export const inventoryItemInputSchema = z.object({
     .default('General')
     .transform((v) => sanitizeText(v || 'General', 50) || 'General'),
   quantity: z.coerce
-    .number({ invalid_type_error: 'Quantity must be a valid number.' })
+    .number({ error: 'Quantity must be a valid number.' })
     .refine(Number.isFinite, 'Quantity must be a finite number.')
     .refine((n) => n >= 0, 'Quantity cannot be negative.')
     .refine((n) => n <= 1_000_000, 'Quantity exceeds maximum allowed limit (10,00,000).'),
   unitPrice: z.coerce
-    .number({ invalid_type_error: 'Unit price must be a valid number.' })
+    .number({ error: 'Unit price must be a valid number.' })
     .refine(Number.isFinite, 'Unit price must be a finite number.')
     .refine((n) => n >= 0, 'Unit price cannot be negative.')
     .refine((n) => n <= 10_000_000, 'Unit price exceeds maximum allowed limit.'),
@@ -58,15 +40,17 @@ export const inventoryItemInputSchema = z.object({
     .refine((v): v is string => v !== null, 'Enter a valid date (DD/MM/YYYY or YYYY-MM-DD).'),
   dateType: z.enum(['expiry', 'restock']).optional().default('expiry'),
   minThreshold: z.coerce
-    .number({ invalid_type_error: 'Minimum threshold must be a valid number.' })
+    .number({ error: 'Minimum threshold must be a valid number.' })
     .refine(Number.isFinite, 'Minimum threshold must be finite.')
     .refine((n) => n >= 0, 'Minimum threshold cannot be negative.')
     .refine((n) => n <= 100_000, 'Minimum threshold is too large.')
     .optional()
     .default(5),
   maxThreshold: z.coerce
-    .number()
-    .refine((n) => Number.isFinite(n) && n >= 0, 'Max threshold cannot be negative.')
+    .number({ error: 'Max threshold must be a valid number.' })
+    .refine(Number.isFinite, 'Max threshold must be finite.')
+    .refine((n) => n >= 0, 'Max threshold cannot be negative.')
+    .refine((n) => n <= 1_000_000, 'Max threshold exceeds maximum allowed limit.')
     .optional(),
   supplier: z
     .string()
@@ -77,17 +61,31 @@ export const inventoryItemInputSchema = z.object({
     .optional()
     .transform((v) => (v ? sanitizeText(v, 240) : undefined)),
   dailySalesRate: z.coerce
-    .number()
-    .refine((n) => Number.isFinite(n) && n >= 0, 'Daily sales rate cannot be negative.')
+    .number({ error: 'Daily sales rate must be a valid number.' })
+    .refine(Number.isFinite, 'Daily sales rate must be finite.')
+    .refine((n) => n >= 0, 'Daily sales rate cannot be negative.')
+    .refine((n) => n <= 100_000, 'Daily sales rate exceeds maximum allowed limit.')
     .optional(),
 });
 
-export type ValidatedInventoryInput = z.infer<typeof inventoryItemInputSchema>;
+export interface ValidatedInventoryInput {
+  name: string;
+  category: string;
+  quantity: number;
+  unitPrice: number;
+  expiryOrRestockDate: string;
+  dateType: 'expiry' | 'restock';
+  minThreshold: number;
+  maxThreshold?: number;
+  supplier?: string;
+  description?: string;
+  dailySalesRate?: number;
+}
 
 export const stockAdjustmentSchema = z.object({
   action: z.enum(['sell', 'restock']),
   amount: z.coerce
-    .number({ invalid_type_error: 'Quantity must be a valid number.' })
+    .number({ error: 'Quantity must be a valid number.' })
     .refine(Number.isFinite, 'Quantity must be finite.')
     .refine((n) => Number.isInteger(n) && n >= 1, 'Enter a whole number of at least 1 unit.')
     .refine((n) => n <= 1_000_000, 'Quantity exceeds maximum limit.'),
@@ -116,7 +114,10 @@ export const merchantProfileSchema = z
       .string()
       .transform((v) => sanitizeText(v, 100))
       .refine((v) => v.length >= 2, 'Shop location is required.'),
-    preferredLanguage: z.enum(['en', 'hi', 'mr'] satisfies [SupportedLanguage, ...SupportedLanguage[]]),
+    preferredLanguage: z.enum(['en', 'hi', 'mr'] satisfies [
+      SupportedLanguage,
+      ...SupportedLanguage[],
+    ]),
     currency: z.literal('INR').default('INR'),
     phone: z
       .string()
@@ -137,7 +138,7 @@ export const merchantProfileSchema = z
       const check = verifyGSTIN(data.gstin);
       if (!check.valid) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['gstin'],
           message: check.message,
         });
@@ -147,12 +148,21 @@ export const merchantProfileSchema = z
       const check = verifyPAN(data.pan);
       if (!check.valid) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['pan'],
           message: check.message,
         });
       }
     }
+  });
+
+export const merchantPatchSchema = z
+  .object({
+    dismissNotificationId: z.string().trim().min(1).max(120).optional(),
+    preferredLanguage: z.enum(['en', 'hi', 'mr']).optional(),
+  })
+  .refine((d) => d.dismissNotificationId !== undefined || d.preferredLanguage !== undefined, {
+    message: 'Provide at least one valid field to update.',
   });
 
 export const signupSchema = z
@@ -183,14 +193,18 @@ export const signupSchema = z
     email: z.string().trim().toLowerCase().email('Please enter a valid email address.'),
     password: z.string().min(8, 'Password must be at least 8 characters.').max(100),
     taxIdType: z.enum(['gstin', 'pan']).default('pan'),
-    taxIdValue: z.string().trim().toUpperCase().min(10, 'Enter a valid 15-char GSTIN or 10-char PAN.'),
+    taxIdValue: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .min(10, 'Enter a valid 15-char GSTIN or 10-char PAN.'),
   })
   .superRefine((data, ctx) => {
     const check =
       data.taxIdType === 'gstin' ? verifyGSTIN(data.taxIdValue) : verifyPAN(data.taxIdValue);
     if (!check.valid) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['taxIdValue'],
         message: check.message,
       });
@@ -207,23 +221,35 @@ export const customBundleInputSchema = z.object({
     .string()
     .transform((v) => sanitizeText(v, 90))
     .refine((v) => v.length >= 3, 'Bundle title must be at least 3 characters.'),
-  itemIds: z.array(z.string()).min(2, 'Select at least 2 products to build a bundle.').max(6),
+  itemIds: z
+    .array(z.string().trim().min(1).max(120))
+    .min(2, 'Select at least 2 products to build a bundle.')
+    .max(6),
   discountPercent: z.coerce.number().min(0).max(80).default(15),
 });
 
 export const promoRequestSchema = z.object({
-  itemId: z.string().optional(),
-  bundleId: z.string().optional(),
-  customItemIds: z.array(z.string()).min(2).max(6).optional(),
+  itemId: z.string().max(120).optional(),
+  bundleId: z.string().max(240).optional(),
+  bundleItemIds: z.array(z.string().max(120)).min(2).max(6).optional(),
+  bundleTitle: z.string().max(120).optional(),
+  customItemIds: z.array(z.string().max(120)).min(2).max(6).optional(),
   customBundleTitle: z.string().max(90).optional(),
-  promotionType: z.enum(['clearance', 'bundle', 'restock_arrival', 'festival_offer']).default('clearance'),
+  promotionType: z
+    .enum(['clearance', 'bundle', 'restock_arrival', 'festival_offer'])
+    .default('clearance'),
   discountPercent: z.coerce.number().min(0).max(90).default(20),
   language: z.enum(['en', 'hi', 'mr']).default('en'),
   tone: z
-    .enum(['professional', 'friendly', 'attractive', 'urgent', 'festive', 'local'] satisfies [
-      PromoTone,
-      ...PromoTone[],
-    ])
+    .enum([
+      'friendly',
+      'urgent',
+      'festive',
+      'formal',
+      'professional',
+      'attractive',
+      'local',
+    ] satisfies [PromoTone, ...PromoTone[]])
     .default('friendly'),
   includeMapsLink: z.boolean().optional().default(true),
 });
@@ -267,23 +293,32 @@ function splitDelimitedLine(line: string): string[] {
 }
 
 /**
- * Parses pasted text or CSV inventory records.
+ * Parses pasted text or CSV inventory records into validated item payloads.
+ * Enforces character and row caps to protect API handlers from oversized input.
  * Supported column order:
  * Item Name, Quantity, Unit Price, Expiry/Restock Date [, Category, MinThreshold, DateType]
  */
 export function parseStructuredInventoryText(rawText: string): BulkParseResult {
-  const safeText = typeof rawText === 'string' ? rawText : '';
-  const lines = safeText
+  const safeText = typeof rawText === 'string' ? rawText.slice(0, MAX_BULK_TEXT_CHARS) : '';
+  const allLines = safeText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
+  const lines = allLines.slice(0, MAX_BULK_ROWS);
   const validItems: ValidatedInventoryInput[] = [];
   const errors: BulkParseError[] = [];
 
+  if (allLines.length > MAX_BULK_ROWS) {
+    errors.push({
+      line: MAX_BULK_ROWS + 1,
+      raw: `${allLines.length} lines provided`,
+      error: `Maximum ${MAX_BULK_ROWS} rows can be imported per batch; extra rows were skipped.`,
+    });
+  }
+
   lines.forEach((line, index) => {
     const cells = splitDelimitedLine(line);
-    // Skip header row if detected
     if (
       index === 0 &&
       cells[0] &&
@@ -329,6 +364,9 @@ export function parseStructuredInventoryText(rawText: string): BulkParseResult {
   return { validItems, errors };
 }
 
+/**
+ * Serializes merchant inventory into formula-injection-safe CSV output.
+ */
 export function exportInventoryToCsv(items: InventoryItem[]): string {
   const headers = [
     'Item Name',

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Download,
@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -51,13 +52,22 @@ const EMPTY_FORM: InventoryFormState = {
 };
 
 function InventoryContent() {
-  const { items, user, language, refreshWorkspace } = useWorkspace();
+  const { items, user, language, refreshWorkspace, loadSampleData } = useWorkspace();
   const strings = UI_STRINGS[language];
 
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | InventoryStatus>('ALL');
   const [sortBy, setSortBy] = useState<'name' | 'quantity' | 'unitPrice' | 'date'>('date');
+  const [loadingSample, setLoadingSample] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
@@ -92,7 +102,7 @@ function InventoryContent() {
   }, [items]);
 
   const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return items
       .filter((item) => {
         if (q && !item.name.toLowerCase().includes(q) && !item.category.toLowerCase().includes(q)) {
@@ -112,7 +122,7 @@ function InventoryContent() {
         if (sortBy === 'unitPrice') return b.unitPrice - a.unitPrice;
         return a.expiryOrRestockDate.localeCompare(b.expiryOrRestockDate);
       });
-  }, [items, search, categoryFilter, statusFilter, sortBy]);
+  }, [items, debouncedSearch, categoryFilter, statusFilter, sortBy]);
 
   function openAddModal() {
     setEditingItem(null);
@@ -423,16 +433,34 @@ function InventoryContent() {
             <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleBillScanUpload} className="sr-only" />
           </label>
 
-          <button
-            type="button"
-            onClick={() => {
-              window.location.assign('/api/inventory/export');
-            }}
+          <a
+            href="/api/inventory/export"
+            download
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-[#0B2545] hover:bg-slate-50 transition"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
             {strings.csvExport}
-          </button>
+          </a>
+
+          {items.length < 3 && (
+            <button
+              type="button"
+              disabled={loadingSample}
+              onClick={async () => {
+                setLoadingSample(true);
+                const res = await loadSampleData();
+                setLoadingSample(false);
+                setFeedbackBanner({
+                  type: res.ok ? 'success' : 'error',
+                  message: res.message,
+                });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 transition disabled:opacity-60"
+            >
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
+              {loadingSample ? 'Loading Sample...' : 'Load Sample Data'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -553,7 +581,10 @@ function InventoryContent() {
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-sm text-slate-600">
+        <div
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-sm text-slate-700"
+        >
           <span>
             {strings.showingLabel} <strong className="text-[#0B2545]">{filteredSummary.count}</strong>{' '}
             {strings.itemsWord} •{' '}
@@ -619,13 +650,13 @@ function InventoryContent() {
                             ({strings.minPrefix} {item.minThreshold})
                           </span>
                         </div>
-                        <div className="flex items-center gap-1 mt-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                           <button
                             type="button"
                             disabled={adjustingId === item.id || item.quantity < 1}
                             onClick={() => void handleQuickAdjust(item, 'sell', 1)}
                             title={`${strings.quickSellTooltip} (-1)`}
-                            className="rounded-md border border-slate-300 bg-slate-50 hover:bg-red-50 hover:border-red-300 hover:text-red-700 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 disabled:opacity-40 transition"
+                            className="min-h-[32px] min-w-[34px] rounded-md border border-slate-300 bg-slate-50 hover:bg-red-50 hover:border-red-300 hover:text-red-700 px-2 py-1 text-xs font-bold text-slate-800 disabled:opacity-40 transition"
                           >
                             −1
                           </button>
@@ -634,7 +665,7 @@ function InventoryContent() {
                             disabled={adjustingId === item.id || item.quantity < 5}
                             onClick={() => void handleQuickAdjust(item, 'sell', 5)}
                             title={`${strings.quickSellTooltip} (-5)`}
-                            className="rounded-md border border-slate-300 bg-slate-50 hover:bg-red-50 hover:border-red-300 hover:text-red-700 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 disabled:opacity-40 transition"
+                            className="min-h-[32px] min-w-[34px] rounded-md border border-slate-300 bg-slate-50 hover:bg-red-50 hover:border-red-300 hover:text-red-700 px-2 py-1 text-xs font-bold text-slate-800 disabled:opacity-40 transition"
                           >
                             −5
                           </button>
@@ -647,7 +678,7 @@ function InventoryContent() {
                               setCounterModalOpen(true);
                             }}
                             title={strings.counterSaleBtn}
-                            className="rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900 transition"
+                            className="min-h-[32px] rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2 py-1 text-xs font-bold text-amber-950 transition"
                           >
                             −N / +
                           </button>
@@ -656,7 +687,7 @@ function InventoryContent() {
                             disabled={adjustingId === item.id}
                             onClick={() => void handleQuickAdjust(item, 'restock', 5)}
                             title={`${strings.quickRestockTooltip} (+5)`}
-                            className="rounded-md border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-1.5 py-0.5 text-[11px] font-bold text-[#15803D] disabled:opacity-40 transition"
+                            className="min-h-[32px] min-w-[34px] rounded-md border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-800 disabled:opacity-40 transition"
                           >
                             +5
                           </button>

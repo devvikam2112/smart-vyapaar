@@ -15,5 +15,5 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   const actualBuf = crypto.scryptSync(password, salt, 64);
   const expectedBuf = Buffer.from(expectedHex, 'hex');
   if (actualBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+  return crypto.timingSafeEqual(new Uint8Array(actualBuf), new Uint8Array(expectedBuf));
 }
