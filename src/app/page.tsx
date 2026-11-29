@@ -659,6 +659,11 @@ export default function LandingPage() {
                   Store Profile &amp; Sheets
                 </Link>
               </li>
+              <li>
+                <Link href="/privacy" className="hover:text-emerald-300">
+                  Privacy Policy
+                </Link>
+              </li>
             </ul>
           </div>
 
