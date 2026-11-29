@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { JWT } from 'google-auth-library';
@@ -46,7 +47,9 @@ interface LocalDatabaseSchema {
   tenants: Record<string, TenantWorkspace>;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'smart-vyapaar-data')
+  : path.join(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'smartvyapaar-store.json');
 
 let writeLock: Promise<void> = Promise.resolve();
