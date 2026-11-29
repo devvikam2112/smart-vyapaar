@@ -65,8 +65,8 @@ export function SecurityPinCard() {
       </div>
 
       <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-        Protect shared counter devices with a 4–6 digit PIN (hashed via salted scrypt + signed
-        unlock cookies).
+        Requires this 4–6 digit PIN on every Store Sign-In, Lock Terminal click, and 15-minute
+        unlock renewal (salted scrypt + HMAC cookie).
       </p>
 
       {feedback && (

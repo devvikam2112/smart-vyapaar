@@ -6,6 +6,7 @@ import {
   exchangeGoogleAuthCode,
   getSafeAppOrigin,
   OAUTH_STATE_COOKIE_NAME,
+  PIN_UNLOCK_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   signSessionPayload,
   type InternalSessionData,
@@ -74,6 +75,7 @@ export async function GET(request: Request) {
       buildCookieOptions(undefined, request)
     );
     res.cookies.set(OAUTH_STATE_COOKIE_NAME, '', buildCookieOptions(0, request));
+    res.cookies.set(PIN_UNLOCK_COOKIE_NAME, '', buildCookieOptions(0, request));
     return res;
   } catch (err) {
     console.error('[Google OAuth callback error]', (err as Error).message);

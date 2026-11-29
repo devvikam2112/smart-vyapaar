@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   buildCookieOptions,
+  PIN_UNLOCK_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   signSessionPayload,
   toPublicSessionUser,
@@ -49,7 +50,12 @@ export async function POST(request: Request) {
       { ok: true, user: toPublicSessionUser(sessionData) },
       { status: 201 }
     );
-    res.cookies.set(SESSION_COOKIE_NAME, signSessionPayload(sessionData), buildCookieOptions());
+    res.cookies.set(
+      SESSION_COOKIE_NAME,
+      signSessionPayload(sessionData),
+      buildCookieOptions(undefined, request)
+    );
+    res.cookies.set(PIN_UNLOCK_COOKIE_NAME, '', buildCookieOptions(0, request));
     return res;
   } catch (err) {
     if ((err as Error).message === 'EMAIL_ALREADY_REGISTERED') {

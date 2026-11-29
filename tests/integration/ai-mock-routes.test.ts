@@ -58,7 +58,10 @@ vi.mock('@google/genai', () => ({
 }));
 
 import { POST as demoPost } from '@/app/api/auth/demo/route';
+import { POST as loginPost } from '@/app/api/auth/login/route';
 import { GET as pinGet, POST as pinPost } from '@/app/api/auth/pin/route';
+import { DELETE as sessionDelete } from '@/app/api/auth/session/route';
+import { POST as signupPost } from '@/app/api/auth/signup/route';
 import { DELETE as bundlesDelete, GET as bundlesGet, POST as bundlesPost } from '@/app/api/bundles/route';
 import { POST as intelligencePost } from '@/app/api/intelligence/route';
 import { GET as exportGet } from '@/app/api/inventory/export/route';
@@ -326,5 +329,96 @@ describe('Mocked Gemini AI Integration, Fallbacks & Additional Route Coverage', 
       }
     }
     expect(hitPin429).toBe(true);
+  });
+
+  it('requires PIN after sign out and fresh sign in, redacts locked inventory, and returns 423 on locked API writes', async () => {
+    resetRateLimiterForTests();
+    cookieJar.clear();
+
+    const signupRes = await signupPost(
+      new Request('http://localhost/api/auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.95' },
+        body: JSON.stringify({
+          ownerName: 'Ramesh',
+          businessName: 'Patel Kirana',
+          businessCategory: 'Grocery & Kirana',
+          shopLocation: 'Pune',
+          email: `pincheck-${Date.now()}@patelkirana.in`,
+          password: 'Password@123',
+          taxIdType: 'pan',
+          taxIdValue: 'ABCPK1234D',
+        }),
+      })
+    );
+    expect(signupRes.status).toBe(201);
+    const sessionVal = signupRes.cookies.get(SESSION_COOKIE_NAME)?.value;
+    expect(sessionVal).toBeTruthy();
+    if (sessionVal) cookieJar.set(SESSION_COOKIE_NAME, sessionVal);
+    const createdEmail = (await signupRes.json()).user.email as string;
+
+    // Enable 4-digit PIN
+    const pinSetRes = await pinPost(
+      new Request('http://localhost/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.95' },
+        body: JSON.stringify({ action: 'set', pin: '6543' }),
+      })
+    );
+    expect(pinSetRes.status).toBe(200);
+    const initialUnlock = pinSetRes.cookies.get(PIN_UNLOCK_COOKIE_NAME)?.value;
+    if (initialUnlock) cookieJar.set(PIN_UNLOCK_COOKIE_NAME, initialUnlock);
+
+    // Sign Out must clear both session AND PIN unlock cookies
+    const logoutRes = await sessionDelete(
+      new Request('http://localhost/api/auth/session', { method: 'DELETE' })
+    );
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.cookies.get(SESSION_COOKIE_NAME)?.value).toBe('');
+    expect(logoutRes.cookies.get(PIN_UNLOCK_COOKIE_NAME)?.value).toBe('');
+    cookieJar.clear();
+
+    // Fresh Sign In must clear PIN unlock cookie and flag requiresPin: true
+    const loginRes = await loginPost(
+      new Request('http://localhost/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.95' },
+        body: JSON.stringify({ email: createdEmail, password: 'Password@123' }),
+      })
+    );
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.cookies.get(PIN_UNLOCK_COOKIE_NAME)?.value).toBe('');
+    const loginBody = await loginRes.json();
+    expect(loginBody.requiresPin).toBe(true);
+    const freshSession = loginRes.cookies.get(SESSION_COOKIE_NAME)?.value;
+    if (freshSession) cookieJar.set(SESSION_COOKIE_NAME, freshSession);
+
+    // Locked session redacts GET /api/inventory and blocks API mutations with 423 Locked
+    const lockedInv = await (await inventoryGet(new Request('http://localhost/api/inventory'))).json();
+    expect(lockedInv.pinLocked).toBe(true);
+    expect(lockedInv.items).toEqual([]);
+    expect(lockedInv.triage).toBeNull();
+
+    const blockedSample = await samplePost(
+      new Request('http://localhost/api/inventory/sample', { method: 'POST' })
+    );
+    expect(blockedSample.status).toBe(423);
+
+    // Verify PIN unlocks full access
+    const unlockRes = await pinPost(
+      new Request('http://localhost/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.95' },
+        body: JSON.stringify({ action: 'verify', pin: '6543' }),
+      })
+    );
+    expect(unlockRes.status).toBe(200);
+    const unlockedCookie = unlockRes.cookies.get(PIN_UNLOCK_COOKIE_NAME)?.value;
+    if (unlockedCookie) cookieJar.set(PIN_UNLOCK_COOKIE_NAME, unlockedCookie);
+
+    const unlockedSample = await samplePost(
+      new Request('http://localhost/api/inventory/sample', { method: 'POST' })
+    );
+    expect(unlockedSample.status).toBe(200);
   });
 });

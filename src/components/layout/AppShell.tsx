@@ -441,9 +441,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={() => void lockCounter()}
                   aria-label="Lock Counter Terminal"
                   title="Lock Counter Terminal"
-                  className="p-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-amber-50 hover:text-amber-900 hover:border-amber-300 transition"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100 transition"
                 >
-                  <Lock className="w-4 h-4" />
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Lock</span>
                 </button>
               )}
               <button
@@ -462,13 +463,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main id="main-content" className="flex-1 p-5 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
-          {children}
+          {hasSecurityPin && pinLocked ? (
+            <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm text-slate-600">
+              Counter terminal is locked. Enter your Security PIN to view store inventory and insights.
+            </div>
+          ) : (
+            children
+          )}
         </main>
-        <VyapaarAssistant />
+        {!(hasSecurityPin && pinLocked) && <VyapaarAssistant />}
         {hasSecurityPin && pinLocked && (
           <PinLockOverlay
             businessName={profile?.businessName || 'SmartVyapaar Store'}
-            onUnlocked={() => setPinStatus(true, false)}
+            onUnlocked={async () => {
+              setPinStatus(true, false);
+              await refreshWorkspace(false);
+            }}
             onLogout={async () => {
               await logout();
               router.push('/');

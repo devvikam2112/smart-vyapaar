@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, CheckCircle2, ShieldCheck, XCircle } from 'lucide-react';
 import { SmartVyapaarLogo } from '@/components/brand/SmartVyapaarLogo';
+import { useWorkspace } from '@/components/ui/WorkspaceContext';
 import type { BusinessCategory } from '@/lib/types/domain';
 import type { TaxVerificationResult } from '@/lib/validation/taxId';
 
@@ -20,6 +21,7 @@ const CATEGORIES: BusinessCategory[] = [
 
 export default function SignupPage() {
   const router = useRouter();
+  const { refreshWorkspace } = useWorkspace();
   const [ownerName, setOwnerName] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [businessCategory, setBusinessCategory] = useState<BusinessCategory>('Grocery & Kirana');
@@ -88,6 +90,7 @@ export default function SignupPage() {
         setError(data.error || 'Registration failed.');
         return;
       }
+      await refreshWorkspace(false);
       router.push('/dashboard');
     } catch {
       setError('Network error during registration.');

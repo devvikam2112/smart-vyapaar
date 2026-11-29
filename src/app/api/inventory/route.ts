@@ -22,7 +22,7 @@ import {
 const MAX_BODY_BYTES = 120_000;
 
 export async function GET(request: Request) {
-  const guard = await requireApiSession(request);
+  const guard = await requireApiSession(request, 90, { allowWhenPinLocked: true });
   if ('errorResponse' in guard) return guard.errorResponse;
   const { session } = guard;
 
@@ -30,6 +30,39 @@ export async function GET(request: Request) {
     name: session.name,
     email: session.email,
   });
+
+  const hasSecurityPin = Boolean(workspace.pinHash);
+  const cookieStore = await cookies();
+  const pinLocked = hasSecurityPin
+    ? !verifyPinUnlockToken(cookieStore.get(PIN_UNLOCK_COOKIE_NAME)?.value, session.id)
+    : false;
+
+  // Never expose inventory, sales, notifications, or AI triage data while Counter PIN is locked
+  if (pinLocked) {
+    return NextResponse.json({
+      profile: {
+        id: workspace.profile.id,
+        businessName: workspace.profile.businessName,
+        businessCategory: workspace.profile.businessCategory,
+        ownerName: workspace.profile.ownerName,
+        shopLocation: workspace.profile.shopLocation,
+        preferredLanguage: workspace.profile.preferredLanguage,
+        currency: workspace.profile.currency,
+        taxIdType: 'none',
+        taxIdVerified: false,
+        updatedAt: workspace.profile.updatedAt,
+      },
+      items: [],
+      customBundles: [],
+      metrics: null,
+      analytics: null,
+      activities: [],
+      notifications: [],
+      triage: null,
+      hasSecurityPin: true,
+      pinLocked: true,
+    });
+  }
 
   const triage = runDeterministicTriage(workspace.items);
   const metrics = calculateDashboardMetrics(workspace.items);
@@ -41,12 +74,6 @@ export async function GET(request: Request) {
     triage
   );
 
-  const hasSecurityPin = Boolean(workspace.pinHash);
-  const cookieStore = await cookies();
-  const pinLocked = hasSecurityPin
-    ? !verifyPinUnlockToken(cookieStore.get(PIN_UNLOCK_COOKIE_NAME)?.value, session.id)
-    : false;
-
   return NextResponse.json({
     profile: workspace.profile,
     items: workspace.items,
@@ -57,7 +84,7 @@ export async function GET(request: Request) {
     notifications,
     triage,
     hasSecurityPin,
-    pinLocked,
+    pinLocked: false,
   });
 }
 

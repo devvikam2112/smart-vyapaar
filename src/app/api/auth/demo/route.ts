@@ -3,6 +3,7 @@ import {
   buildCookieOptions,
   createDemoSession,
   getServerSession,
+  PIN_UNLOCK_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   signSessionPayload,
   toPublicSessionUser,
@@ -43,5 +44,8 @@ export async function POST(request: Request) {
     user: toPublicSessionUser(demoSession),
   });
   res.cookies.set(SESSION_COOKIE_NAME, signed, buildCookieOptions(undefined, request));
+  if (reset || existing?.mode !== 'demo') {
+    res.cookies.set(PIN_UNLOCK_COOKIE_NAME, '', buildCookieOptions(0, request));
+  }
   return res;
 }

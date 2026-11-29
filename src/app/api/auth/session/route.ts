@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   buildCookieOptions,
   getServerSession,
+  PIN_UNLOCK_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   toPublicSessionUser,
 } from '@/lib/auth/session';
@@ -24,8 +25,9 @@ export async function GET() {
   });
 }
 
-export async function DELETE() {
+export async function DELETE(request: Request) {
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(SESSION_COOKIE_NAME, '', buildCookieOptions(0));
+  res.cookies.set(SESSION_COOKIE_NAME, '', buildCookieOptions(0, request));
+  res.cookies.set(PIN_UNLOCK_COOKIE_NAME, '', buildCookieOptions(0, request));
   return res;
 }

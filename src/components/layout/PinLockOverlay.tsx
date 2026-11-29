@@ -10,7 +10,7 @@ export function PinLockOverlay({
   onLogout,
 }: {
   businessName: string;
-  onUnlocked: () => void;
+  onUnlocked: () => Promise<void> | void;
   onLogout: () => Promise<void>;
 }) {
   const modalRef = useRef<HTMLDivElement>(null);
@@ -40,7 +40,7 @@ export function PinLockOverlay({
         return;
       }
       setPin('');
-      onUnlocked();
+      await onUnlocked();
     } catch {
       setError('Network error verifying PIN.');
     } finally {

@@ -3,14 +3,18 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight, FlaskConical, Lock, Mail } from 'lucide-react';
+import { ArrowRight, FlaskConical, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { SmartVyapaarLogo } from '@/components/brand/SmartVyapaarLogo';
+import { useWorkspace } from '@/components/ui/WorkspaceContext';
 
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { refreshWorkspace, logout } = useWorkspace();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [pinStep, setPinStep] = useState(false);
+  const [securityPin, setSecurityPin] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [googleConfigured, setGoogleConfigured] = useState(true);
@@ -39,14 +43,52 @@ function LoginContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        requiresPin?: boolean;
+        error?: string;
+      };
       if (!res.ok) {
         setError(data.error || 'Could not sign in.');
         return;
       }
+      if (data.requiresPin) {
+        setPinStep(true);
+        setSecurityPin('');
+        return;
+      }
+      await refreshWorkspace(false);
       router.push('/dashboard');
     } catch {
       setError('Network error while signing in.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleVerifyLoginPin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!/^\d{4,6}$/.test(securityPin.trim())) {
+      setError('Enter your 4–6 digit Counter Security PIN.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'verify', pin: securityPin.trim() }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        setError(data.error || 'Incorrect Security PIN.');
+        return;
+      }
+      await refreshWorkspace(false);
+      router.push('/dashboard');
+    } catch {
+      setError('Network error verifying Security PIN.');
     } finally {
       setSubmitting(false);
     }
@@ -59,8 +101,13 @@ function LoginContent() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reset: false }),
     });
+    if (res.ok) {
+      await refreshWorkspace(false);
+      setSubmitting(false);
+      router.push('/dashboard');
+      return;
+    }
     setSubmitting(false);
-    if (res.ok) router.push('/dashboard');
   }
 
   function handleGoogleClick(e: React.MouseEvent<HTMLAnchorElement>) {
@@ -92,61 +139,110 @@ function LoginContent() {
           </p>
         )}
 
-        <form onSubmit={handleLogin} className="space-y-4">
-          <div>
-            <label htmlFor="login-email" className="block text-sm font-semibold text-slate-800 mb-1.5">
-              Email Address
-            </label>
-            <div className="relative">
-              <Mail
-                className="w-4 h-4 text-slate-600 absolute left-3.5 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <input
-                id="login-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@yourshop.in"
-                className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-600"
-              />
+        {pinStep ? (
+          <form onSubmit={handleVerifyLoginPin} className="space-y-4">
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center gap-2 font-medium">
+              <ShieldCheck className="w-4 h-4 text-[#15803D] shrink-0" aria-hidden="true" />
+              <span>Counter Security PIN is active on this store. Enter your PIN to continue.</span>
             </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="login-password"
-              className="block text-sm font-semibold text-slate-800 mb-1.5"
-            >
-              Password
-            </label>
-            <div className="relative">
-              <Lock
-                className="w-4 h-4 text-slate-600 absolute left-3.5 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              />
+            <div>
+              <label htmlFor="login-pin" className="block text-sm font-semibold text-slate-800 mb-1.5">
+                4–6 Digit Counter Security PIN
+              </label>
               <input
-                id="login-password"
+                id="login-pin"
                 type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={6}
                 required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-600"
+                value={securityPin}
+                onChange={(e) => {
+                  setSecurityPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  setError(null);
+                }}
+                placeholder="••••"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-center text-lg font-mono tracking-[0.35em] text-slate-900 placeholder:text-slate-600"
               />
             </div>
-          </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#15803D] px-4 py-3 text-sm font-bold text-white hover:bg-[#166534] transition disabled:opacity-60"
+            >
+              {submitting ? 'Verifying PIN...' : 'Unlock & Open Store'}
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await logout();
+                setPinStep(false);
+                setSecurityPin('');
+                setError(null);
+              }}
+              className="w-full text-xs font-semibold text-slate-600 hover:text-[#0B2545] transition"
+            >
+              Use a different store account
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label htmlFor="login-email" className="block text-sm font-semibold text-slate-800 mb-1.5">
+                Email Address
+              </label>
+              <div className="relative">
+                <Mail
+                  className="w-4 h-4 text-slate-600 absolute left-3.5 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  id="login-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="owner@yourshop.in"
+                  className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-600"
+                />
+              </div>
+            </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#15803D] px-4 py-3 text-sm font-bold text-white hover:bg-[#166534] transition disabled:opacity-60"
-          >
-            {submitting ? 'Signing In...' : 'Sign In to Store'}
-            <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </form>
+            <div>
+              <label
+                htmlFor="login-password"
+                className="block text-sm font-semibold text-slate-800 mb-1.5"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <Lock
+                  className="w-4 h-4 text-slate-600 absolute left-3.5 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  id="login-password"
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full rounded-xl border border-slate-300 pl-10 pr-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-600"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#15803D] px-4 py-3 text-sm font-bold text-white hover:bg-[#166534] transition disabled:opacity-60"
+            >
+              {submitting ? 'Signing In...' : 'Sign In to Store'}
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </form>
+        )}
 
         <div className="relative flex items-center py-1">
           <div className="flex-grow border-t border-slate-200" />

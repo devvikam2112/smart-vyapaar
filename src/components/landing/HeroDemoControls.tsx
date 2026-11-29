@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { FlaskConical, Search } from 'lucide-react';
+import { useWorkspace } from '@/components/ui/WorkspaceContext';
 
 /**
  * Compact interactive hero & demo-launch islands so `/` renders mostly via SSR.
@@ -19,6 +20,7 @@ export function ExploreDemoButton({
   iconClassName?: string;
 }) {
   const router = useRouter();
+  const { refreshWorkspace } = useWorkspace();
   const [busy, setBusy] = useState(false);
 
   async function handleClick() {
@@ -29,7 +31,10 @@ export function ExploreDemoButton({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reset: false }),
       });
-      if (res.ok) router.push(targetPath);
+      if (res.ok) {
+        await refreshWorkspace(false);
+        router.push(targetPath);
+      }
     } finally {
       setBusy(false);
     }

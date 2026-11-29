@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import {
   buildCookieOptions,
+  PIN_UNLOCK_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   signSessionPayload,
   toPublicSessionUser,
   type InternalSessionData,
 } from '@/lib/auth/session';
-import { authenticateLocalMerchant } from '@/lib/db/repository';
+import { authenticateLocalMerchant, getMerchantWorkspace } from '@/lib/db/repository';
 import { checkRateLimit, getClientIdentifier } from '@/lib/security/rateLimit';
 import { loginSchema } from '@/lib/validation/inventory';
 
@@ -42,6 +43,11 @@ export async function POST(request: Request) {
     );
   }
 
+  const workspace = await getMerchantWorkspace('local', user.id, {
+    name: user.ownerName,
+    email: user.email,
+  });
+
   const sessionData: InternalSessionData = {
     id: user.id,
     mode: 'local',
@@ -53,7 +59,14 @@ export async function POST(request: Request) {
   const res = NextResponse.json({
     ok: true,
     user: toPublicSessionUser(sessionData),
+    requiresPin: Boolean(workspace.pinHash),
   });
-  res.cookies.set(SESSION_COOKIE_NAME, signSessionPayload(sessionData), buildCookieOptions());
+  res.cookies.set(
+    SESSION_COOKIE_NAME,
+    signSessionPayload(sessionData),
+    buildCookieOptions(undefined, request)
+  );
+  // Always require explicit Counter PIN entry upon a fresh Sign-In when enabled
+  res.cookies.set(PIN_UNLOCK_COOKIE_NAME, '', buildCookieOptions(0, request));
   return res;
 }

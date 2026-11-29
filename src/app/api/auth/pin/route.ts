@@ -35,7 +35,7 @@ const pinActionSchema = z
   });
 
 export async function GET(request: Request) {
-  const guard = await requireApiSession(request);
+  const guard = await requireApiSession(request, 60, { allowWhenPinLocked: true });
   if ('errorResponse' in guard) return guard.errorResponse;
   const { session } = guard;
 
@@ -50,7 +50,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const guard = await requireApiSession(request, 30);
+  const guard = await requireApiSession(request, 30, { allowWhenPinLocked: true });
   if ('errorResponse' in guard) return guard.errorResponse;
   const { session } = guard;
 
